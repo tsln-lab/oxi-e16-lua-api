@@ -1,0 +1,169 @@
+"""The Remote Mode pixel screen: a 128x64 canvas and the layout drawn on it.
+
+Pure Python with no Live imports, so it can be tested off-line.
+
+Layout, in pixels: a 4 x 4 grid of 32 x 16 cells, in encoder order (left to right, top
+to bottom), in a 6x8 font. Each cell has two lines of five characters:
+
+    line 1   the parameter's name
+    line 2   its value
+
+A cell can be drawn inverted, to mark the encoder last touched. A *banner* can be laid
+over one row of cells: two lines of 21 characters, inverted, for whatever needs more room
+than a cell (the touched parameter's full name and value, or the device and bank).
+
+The surface draws the whole screen, then compares cell by cell with what the E16 already
+shows, so cells are the unit of update whatever was drawn over them.
+
+The canvas keeps pixels in the horizontal layout that rectangle updates use (rows of
+bytes, bit 7 leftmost), and converts to the SSD1306 page layout only for a full frame.
+"""
+
+import re
+
+from . import font6x8 as font
+from .remote_protocol import SCREEN_HEIGHT, SCREEN_WIDTH
+
+ROW_BYTES = SCREEN_WIDTH // 8
+
+COLUMNS = 4
+ROWS = 4
+CELL_WIDTH = SCREEN_WIDTH // COLUMNS    # 32
+CELL_HEIGHT = SCREEN_HEIGHT // ROWS     # 16
+LINE = font.HEIGHT                      # 8
+CELL_CHARS = (CELL_WIDTH - 1) // font.ADVANCE   # 5, after a pixel of left margin
+BANNER_CHARS = SCREEN_WIDTH // font.ADVANCE     # 21
+
+
+def region(cell):
+    """(x, y, width, height) of a cell. x and width are byte-aligned."""
+    column, row = cell % COLUMNS, cell // COLUMNS
+    return (column * CELL_WIDTH, row * CELL_HEIGHT, CELL_WIDTH, CELL_HEIGHT)
+
+
+def regions():
+    return list(range(COLUMNS * ROWS))
+
+
+class Canvas(object):
+
+    def __init__(self):
+        self.rows = [bytearray(ROW_BYTES) for _ in range(SCREEN_HEIGHT)]
+
+    def pixel(self, x, y, on=True):
+        if not (0 <= x < SCREEN_WIDTH and 0 <= y < SCREEN_HEIGHT):
+            return
+        mask = 0x80 >> (x & 7)
+        if on:
+            self.rows[y][x >> 3] |= mask
+        else:
+            self.rows[y][x >> 3] &= ~mask & 0xFF
+
+    def get(self, x, y):
+        return bool(self.rows[y][x >> 3] & (0x80 >> (x & 7)))
+
+    def fill(self, x, y, width, height, on=True):
+        for yy in range(max(0, y), min(SCREEN_HEIGHT, y + height)):
+            for xx in range(max(0, x), min(SCREEN_WIDTH, x + width)):
+                self.pixel(xx, yy, on)
+
+    def clear(self):
+        for row in self.rows:
+            row[:] = bytearray(ROW_BYTES)
+
+    def text(self, x, y, text, chars, on=True):
+        """Draw up to `chars` characters; clipped to the screen, never wrapped."""
+        for index, char in enumerate((text or "")[:chars]):
+            left = x + index * font.ADVANCE
+            for column, bits in enumerate(font.glyph(char)):
+                for bit in range(font.HEIGHT):
+                    if bits >> bit & 1:
+                        self.pixel(left + column, y + bit, on)
+
+    def region_bytes(self, x, y, width, height):
+        """The rectangle-update payload for a byte-aligned region."""
+        if x % 8 or width % 8:
+            raise ValueError("region must be byte-aligned")
+        first, count = x // 8, width // 8
+        out = []
+        for row in self.rows[y:y + height]:
+            out.extend(row[first:first + count])
+        return out
+
+    def pages(self):
+        """The full-frame payload: SSD1306 pages, byte = 8 vertical pixels, bit 0 on top."""
+        out = []
+        for page in range(SCREEN_HEIGHT // 8):
+            for x in range(SCREEN_WIDTH):
+                byte = 0
+                for bit in range(8):
+                    if self.get(x, page * 8 + bit):
+                        byte |= 1 << bit
+                out.append(byte)
+        return out
+
+
+def draw_cell(canvas, cell, name, value, highlighted=False):
+    x, y, width, height = region(cell)
+    canvas.fill(x, y, width, height, highlighted)
+    ink = not highlighted
+    canvas.text(x + 1, y, name, CELL_CHARS, ink)
+    canvas.text(x + 1, y + LINE, value, CELL_CHARS, ink)
+
+
+def draw_banner(canvas, row, first, second=""):
+    """Two inverted lines across one row of cells."""
+    y = row * CELL_HEIGHT
+    canvas.fill(0, y, SCREEN_WIDTH, CELL_HEIGHT, True)
+    canvas.text(1, y, first, BANNER_CHARS, False)
+    canvas.text(1, y + LINE, second, BANNER_CHARS, False)
+
+
+def banner_row(cell):
+    """Where a banner about `cell` goes: the row farthest from it, so it stays visible."""
+    return ROWS - 1 if cell is not None and cell // COLUMNS < ROWS // 2 else 0
+
+
+_NUMBER = re.compile(r"^([-+]?(?:\d+(?:\.\d*)?|\.\d+|inf))([kM]?)(.*)$")
+
+
+def _decimals(number, keep):
+    """`number` with at most `keep` fractional digits, truncated, not rounded."""
+    if "." not in number:
+        return number
+    whole, fraction = number.split(".", 1)
+    return whole + ("." + fraction[:keep] if keep > 0 else "")
+
+
+def compact_value(text, width=CELL_CHARS):
+    """Fit Live's value text into a cell, keeping the number readable before the unit.
+
+    "2.50 kHz" -> "2.50k", "-12.0 dB" -> "-12dB", "1250.00 Hz" -> "1250", "-inf dB"
+    -> "-inf". Spaces go first. A unit is dropped before precision falls below two
+    significant digits, and text that is not a number is simply truncated.
+    """
+    text = (text or "").strip()
+    if len(text) <= width:
+        return text
+    text = text.replace(" ", "")
+    if len(text) <= width:
+        return text
+    match = _NUMBER.match(text)
+    if not match:
+        return text[:width]
+    number, prefix, unit = match.groups()
+    whole_digits = len(number.lstrip("+-").split(".")[0])
+    places = len(number.split(".", 1)[1]) if "." in number else 0
+    candidates = []
+    # 1. The unit, with at least one decimal place where there is one.
+    candidates += [_decimals(number, keep) + prefix + unit
+                   for keep in range(places, 0, -1)]
+    # 2. Whole numbers with the unit, if that still leaves two significant digits.
+    if whole_digits >= 2 or places == 0:
+        candidates.append(_decimals(number, 0) + prefix + unit)
+    # 3. Drop the unit (an SI prefix stays with the number), then precision.
+    candidates += [_decimals(number, keep) + prefix for keep in range(places, -1, -1)]
+    for candidate in candidates:
+        if len(candidate) <= width:
+            return candidate
+    return text[:width]

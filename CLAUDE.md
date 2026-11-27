@@ -43,6 +43,7 @@ adding more, and never fold them into our own hardware findings. A local clone m
 | `tests/*.lua` | Hardware probes that answer entries in `open-questions.md` |
 | `ableton/OXI_E16/` | Ableton Live Remote Script (Python) — the other half of `src/live-device.lua`; also holds `remote_protocol.py` / `remote_surface.py` for Remote Mode |
 | `ableton/OXI_E16_Remote/` | Live entry point for the Remote Mode version (no Lua); imports from `OXI_E16` |
+| `ableton/OXI_E16_Remote_Pixels/` | Same, with the experimental script-drawn pixel display |
 | `ableton/tests/` | Off-line tests: Remote Mode protocol vs the guide, surface vs a fake Live |
 | `types/e16.lua` | `---@meta` LuaLS stubs of the API, for editor completion |
 | `.luarc.json` | Points the language server at `types/`, declares the firmware globals |

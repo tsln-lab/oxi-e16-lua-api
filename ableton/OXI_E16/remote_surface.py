@@ -34,6 +34,7 @@ try:
 except ImportError:  # pragma: no cover - off-line syntax checks
     Live = None
 
+from . import remote_display as rd
 from . import remote_protocol as rp
 from .oxi_e16 import (
     DEVICE_PAGE,
@@ -43,6 +44,7 @@ from .oxi_e16 import (
     ControlSurface,
     OxiE16,
     _ascii,
+    abbreviate,
 )
 
 # Live's update_display tick is ~100 ms, so tick counts below are tenths of a second.
@@ -61,6 +63,8 @@ MIXER_SPEED = 2             # mixer turns move continuous parameters this much f
 BANK_PREV_ENCODER = 12      # 0-based: encoder 13, bottom-left
 BANK_NEXT_ENCODER = 15      # encoder 16, bottom-right
 RING_OFF = (0, 0, 0)
+# A rectangle update with no ACK by then is treated as lost, and its region redrawn.
+RECT_TIMEOUT_TICKS = 5
 # Bring-up tracing to Log.txt: the first entry requests and draws, every SysEx received,
 # and the first TRACE_LIMIT other messages. Turn off once the link is known to work.
 TRACE = False
@@ -95,6 +99,11 @@ def _nothing():
 
 
 class OxiE16Remote(OxiE16):
+    """Remote Mode with the firmware's built-in labels layout: 4 characters per encoder."""
+
+    # "labels": the firmware's layout, a 15-character title and one label per encoder.
+    # "pixels": the script draws the screen itself (OxiE16RemotePixels).
+    display = "labels"
 
     def __init__(self, c_instance, *a, **k):
         # Set before the base __init__, which already rebinds and so reaches the
@@ -111,6 +120,16 @@ class OxiE16Remote(OxiE16):
         self._last_press = {}
         self._mixer_page = FIRST_MIXER_PAGE
         self._traced = {}         # kind -> count, for TRACE
+        # Pixel display. The canvas is what the screen should show, redrawn whole;
+        # _region_sent is what the E16 has confirmed (or, after a full frame, been sent),
+        # per cell. Whatever differs is sent, a cell at a time.
+        self._canvas = rd.Canvas()
+        self._region_sent = {}
+        self._frame_pending = False
+        self._outstanding = None  # (cell, address, tick, bytes): the one update in flight
+        self._next_region = 0     # where the next search for a changed cell starts
+        self._last_title = None
+        self._title_until = 0     # show the device banner until this tick
         OxiE16.__init__(self, c_instance, *a, **k)
         # The base class subscribes to `received_midi` for its SysEx. This class handles
         # receive_midi itself (see there), so drop that subscription to rule out double
@@ -245,10 +264,24 @@ class OxiE16Remote(OxiE16):
             # Repaint on every ACK, keepalives included: cheap (~230 bytes), and it covers
             # a re-entry that resets the display, and an E16 that rebooted in between.
             self._request_full()
+        elif reply[0] == "ack":
+            _, command, address = reply
+            pending = self._outstanding
+            if pending is not None and command == rp.CMD_RECT and address == pending[1]:
+                self._region_sent[pending[0]] = pending[3]
+                self._outstanding = None
+                self._pump()  # next region straight away, not on the next tick
         elif reply[0] == "nack":
             _, command, status, address = reply
             self._log("E16 refused command %02X: %s %r" % (
                 command, rp.NACK_REASONS.get(status, "status %d" % status), address))
+            if command == rp.CMD_RECT and self._outstanding is not None:
+                # Whatever went wrong, a full frame resets the screen to a known state.
+                # It has no ACK, so this cannot loop on its own.
+                self._outstanding = None
+                self._frame_pending = True
+        elif reply[0] == "other":
+            self._trace("rx other", "%r" % (reply,), 20)
 
     def _tick_link(self):
         if self._ticks < STARTUP_TICKS:
@@ -263,6 +296,8 @@ class OxiE16Remote(OxiE16):
             self._linked = False
             self._awaiting = False
             self._shift = False
+            self._outstanding = None
+            self._region_sent = {}
             return
         if KEEPALIVE_TICKS and not self._awaiting and since >= KEEPALIVE_TICKS:
             self._send_entry()
@@ -298,7 +333,10 @@ class OxiE16Remote(OxiE16):
             param = self._param_at(slot)
             self._sent[slot] = self._encode(param) if param is not None else None
         self._ring_dirty = set(range(SLOTS))
-        self._labels_dirty = True
+        if self.display == "pixels":
+            self._frame_pending = True
+        else:
+            self._labels_dirty = True
 
     def _send_value(self, slot):
         if not self._linked:
@@ -308,7 +346,7 @@ class OxiE16Remote(OxiE16):
             return
         value = self._encode(param)
         if self._shown is not None and self._shown[0] == slot:
-            self._labels_dirty = True  # the value text in the title follows the ring
+            self._mark_text(slot)  # the value text in the title follows the ring
         if value == self._sent[slot]:
             return
         self._sent[slot] = value
@@ -318,9 +356,10 @@ class OxiE16Remote(OxiE16):
         if not self._linked:
             return
         if self._shown is not None and self._ticks >= self._shown[1]:
-            self._shown = None
-            self._labels_dirty = True
-        if self._labels_dirty:
+            self._show(None)
+        if self.display == "pixels":
+            self._flush_pixels()
+        elif self._labels_dirty:
             self._labels_dirty = False
             message = rp.labels(self._display_title(),
                                 [self._label_at(slot) for slot in range(SLOTS)])
@@ -333,6 +372,95 @@ class OxiE16Remote(OxiE16):
             self._trace("tx rings", "%d bytes: %s" % (len(message), self._hex(message)), 3)
             self._send_raw(message)
 
+    # -- pixel display ------------------------------------------------------------
+
+    def _mark_text(self, region):
+        """Labels mode: something in the title or a label may have changed.
+
+        The pixel display needs no marking: it redraws the whole canvas and sends the
+        cells that differ from what the E16 shows.
+        """
+        if self.display != "pixels":
+            self._labels_dirty = True
+
+    def _show(self, slot):
+        """Put a parameter's name and value on show, and highlight its cell."""
+        self._shown = None if slot is None else (slot, self._ticks + VALUE_SHOW_TICKS)
+        self._mark_text(slot)
+
+    def _render(self):
+        """Draw the whole screen into the canvas: cells, then any banner over a row."""
+        canvas = self._canvas
+        canvas.clear()
+        shown = self._shown[0] if self._shown is not None else None
+        for cell in rd.regions():
+            entry = self._slot_at(cell)
+            if entry is None:
+                continue
+            rd.draw_cell(canvas, cell,
+                         abbreviate(entry.name or entry.label, rd.CELL_CHARS),
+                         rd.compact_value(value_text(entry.parameter)),
+                         cell == shown)
+        param = self._param_at(shown) if shown is not None else None
+        if param is not None:
+            entry = self._slot_at(shown)
+            name = entry.name or entry.label
+            rd.draw_banner(canvas, rd.banner_row(shown), name, value_text(param))
+        elif self._shift or self._ticks < self._title_until:
+            hint = ""
+            if self._shift:
+                hint = "13 < bank > 16" if self._page == DEVICE_PAGE else "13 < tracks > 16"
+            rd.draw_banner(canvas, 0, self._title, hint)
+
+    def _flush_pixels(self):
+        if self._title != self._last_title:
+            # A new device, bank or mixer page: say which, for a moment.
+            self._last_title = self._title
+            self._title_until = self._ticks + VALUE_SHOW_TICKS
+        if self._frame_pending:
+            self._frame_pending = False
+            self._render()
+            message = rp.framebuffer(self._canvas.pages())
+            self._trace("tx frame", "%d bytes" % len(message), 3)
+            self._send_raw(message)
+            # A late ACK for a rectangle sent before this frame matches nothing now.
+            self._outstanding = None
+            self._region_sent = dict(
+                (cell, self._canvas.region_bytes(*rd.region(cell))) for cell in rd.regions())
+            return
+        if self._outstanding is not None and \
+                self._ticks - self._outstanding[2] >= RECT_TIMEOUT_TICKS:
+            self._log("no reply to rectangle %r; redrawing it" % (self._outstanding[1],))
+            self._region_sent.pop(self._outstanding[0], None)
+            self._outstanding = None
+        self._pump()
+
+    def _pump(self):
+        """Send the next cell that differs from the screen, one update outstanding.
+
+        The search starts after the last cell sent, so a cell that changes constantly (a
+        turned or automated parameter) cannot starve the others: an earlier version gave
+        the title priority, and the cells never updated while turning (hardware,
+        2026-11-26).
+        """
+        if self.display != "pixels" or not self._linked or self._outstanding is not None:
+            return
+        self._render()
+        cells = rd.regions()
+        for step in range(len(cells)):
+            cell = cells[(self._next_region + step) % len(cells)]
+            x, y, width, height = rd.region(cell)
+            pixels = self._canvas.region_bytes(x, y, width, height)
+            if self._region_sent.get(cell) == pixels:
+                continue
+            message = rp.rect(x, y, width, height, pixels)
+            self._trace("tx rect", "%r, %d bytes" % (cell, len(message)), 5)
+            self._send_raw(message)
+            self._outstanding = (cell, rp.rect_address(x, y, width, height), self._ticks,
+                                 pixels)
+            self._next_region = (cell + 1) % len(cells)
+            return
+
     def _ring_record(self, slot):
         entry = self._slot_at(slot)
         if entry is None:
@@ -343,7 +471,7 @@ class OxiE16Remote(OxiE16):
             amount = self._encode(entry.parameter)
         return rp.ring_record(slot, rgb, amount, is_bipolar(entry.parameter))
 
-    def _display_title(self):
+    def _display_title(self, width=rp.TITLE_CHARS):
         """The page title, or for a moment after a turn, that parameter and its value."""
         if self._shown is None:
             return self._title
@@ -355,11 +483,11 @@ class OxiE16Remote(OxiE16):
         except (RuntimeError, AttributeError):
             name = ""
         value = value_text(param)
-        room = rp.TITLE_CHARS - len(value) - 1
+        room = width - len(value) - 1
         if not value:
-            return name[:rp.TITLE_CHARS] or self._title
+            return name[:width] or self._title
         if room < 1:
-            return value[:rp.TITLE_CHARS]
+            return value[:width]
         return name[:room] + " " + value
 
     # -- input ------------------------------------------------------------------
@@ -376,8 +504,7 @@ class OxiE16Remote(OxiE16):
             if self._shift:
                 increment = increment / float(FINE_DIVISOR)
         self._nudge(encoder, increment)
-        self._shown = (encoder, self._ticks + VALUE_SHOW_TICKS)
-        self._labels_dirty = True
+        self._show(encoder)
 
     def _on_press(self, note):
         if note == rp.SHIFT_NOTE:
@@ -441,5 +568,14 @@ class OxiE16Remote(OxiE16):
         except (RuntimeError, AttributeError, TypeError) as err:
             self._log("cannot reset slot %d: %s" % (slot, err))
             return
-        self._shown = (slot, self._ticks + VALUE_SHOW_TICKS)
-        self._labels_dirty = True
+        self._show(slot)
+
+
+class OxiE16RemotePixels(OxiE16Remote):
+    """Remote Mode with a screen drawn by the script: a name and a value per encoder.
+
+    EXPERIMENTAL. Kept as its own Control Surface entry (OXI_E16_Remote_Pixels), so the
+    labels version stays available while this one is worked on.
+    """
+
+    display = "pixels"

@@ -84,9 +84,11 @@ SLOTS = STRIPS * ROWS  # encoders on an E16
 # What one encoder is bound to. `quantized` is resolved once at bind time because it needs
 # the owning device, which the slot table does not otherwise keep. `color` is the Lua
 # side's 0-100 ring colour; `rgb` is the owning track's raw 0xRRGGBB, for Remote Mode,
-# which takes real RGB. `rgb` defaults to None so older call sites stay valid.
-Slot = namedtuple("Slot", "parameter label color quantized step rgb")
-Slot.__new__.__defaults__ = (None,)
+# which takes real RGB. `name` is the full source name the label was abbreviated from,
+# for displays with room for more than four characters. Both default to None so older
+# call sites stay valid.
+Slot = namedtuple("Slot", "parameter label color quantized step rgb name")
+Slot.__new__.__defaults__ = (None, None)
 
 
 def step_for(parameter, quantized):
@@ -151,7 +153,7 @@ def _ascii(text, limit):
     return clean.strip()[:limit]
 
 
-def abbreviate(name):
+def abbreviate(name, width=LABEL_CHARS):
     """Squeeze a Live parameter name into the four characters the E16 can show.
 
     Live's names are mostly one or two words, so the rules are shaped around those:
@@ -160,24 +162,32 @@ def abbreviate(name):
     trailing number is always kept ("Macro 1" -> "Mac1"), and anything longer falls
     back to initials padded from the last word ("Osc 1 Coarse" -> "O1Co"). Add
     entries to NAME_OVERRIDES where that reads badly.
+
+    `width` widens the budget for the Remote Mode pixel display, which fits six. The
+    same rules scale: two words split the width, and a short first word gives its unused
+    share to the second ("A Reverb" -> "ARever"). NAME_OVERRIDES are four-character
+    spellings, so they apply only at the default width.
     """
     name = _ascii(name, 64)
-    if name in NAME_OVERRIDES:
-        return NAME_OVERRIDES[name][:LABEL_CHARS]
+    if width == LABEL_CHARS and name in NAME_OVERRIDES:
+        return NAME_OVERRIDES[name][:width]
     words = [w for w in re.split(r"[^A-Za-z0-9]+", name) if w]
     if not words:
         return BLANK_LABEL
     if len(words) == 1:
-        return words[0][:LABEL_CHARS]
+        return words[0][:width]
     if words[-1].isdigit():
-        num = words[-1][:LABEL_CHARS]
-        return (words[0][: LABEL_CHARS - len(num)] + num)[:LABEL_CHARS]
+        num = words[-1][:width]
+        return (words[0][: width - len(num)] + num)[:width]
     if len(words) == 2:
-        return (words[0][:2] + words[1][:2])[:LABEL_CHARS]
-    initials = "".join(w[0] for w in words)[:LABEL_CHARS]
+        if width == LABEL_CHARS:
+            return (words[0][:2] + words[1][:2])[:width]
+        first = min(len(words[0]), width // 2)
+        return (words[0][:first] + words[1])[:width]
+    initials = "".join(w[0] for w in words)[:width]
     # Pad a short set of initials from the tail of the last word: "Osc 1 Coarse"
     # reads better as "O1Co" than "O1C".
-    return (initials + words[-1][1:])[:LABEL_CHARS]
+    return (initials + words[-1][1:])[:width]
 
 
 # Some devices have parameters that step like quantized ones but do not declare it, so
@@ -664,7 +674,7 @@ class OxiE16(ControlSurface):
             self._listen(param, "name", self._on_appearance_changed)
             quantized = is_quantized(param, device)
             slots[slot] = Slot(param, abbreviate(param.name), NO_COLOR, quantized,
-                               step_for(param, quantized), rgb)
+                               step_for(param, quantized), rgb, _ascii(param.name, 64))
         try:
             title = _ascii(device.name, TITLE_CHARS) or NO_DEVICE_TITLE
             if self._banks > 1:
@@ -705,18 +715,18 @@ class OxiE16(ControlSurface):
             # bottom. Reorder these lines to move a control; nothing else depends on it.
             strip = []
             for send in range(SENDS):
-                strip.append((sends[send], labels[send])
+                strip.append((sends[send], labels[send], self._send_names[send])
                              if send < len(sends) else None)
-            strip.append((mixer.panning, "Pan"))
-            strip.append((mixer.volume, abbreviate(track.name)))
+            strip.append((mixer.panning, "Pan", "Pan"))
+            strip.append((mixer.volume, abbreviate(track.name), _ascii(track.name, 64)))
 
             # The whole column carries the track's colour, so a strip reads as one track.
             for row, entry in enumerate(strip[:ROWS]):
                 if entry is not None:
-                    param, label = entry
+                    param, label, name = entry
                     quantized = is_quantized(param, None)
                     entry = Slot(param, label, color, quantized,
-                                 step_for(param, quantized), rgb)
+                                 step_for(param, quantized), rgb, name)
                 slots[row * STRIPS + column] = entry
 
         return slots, "Mix %d-%d" % (first + 1, first + len(visible))
@@ -727,12 +737,15 @@ class OxiE16(ControlSurface):
         except (RuntimeError, AttributeError):
             returns = []
         labels = []
+        self._send_names = []  # full return-track names, beside the abbreviated labels
         for send in range(SENDS):
             if send < len(returns):
                 self._listen(returns[send], "name", self._on_appearance_changed)
                 labels.append(send_label(returns[send].name, send))
+                self._send_names.append(_ascii(returns[send].name, 64))
             else:
                 labels.append("Snd" + chr(ord("A") + send))
+                self._send_names.append("Send " + chr(ord("A") + send))
         return labels
 
     def _slot_at(self, slot):

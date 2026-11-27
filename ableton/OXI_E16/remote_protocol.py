@@ -221,3 +221,58 @@ def scale_rgb(color):
     scale = BRIGHTNESS / float(high)
     return tuple(int(round(channel * scale * gain))
                  for channel, gain in zip((red, green, blue), GAINS))
+
+
+# -- pixel display -------------------------------------------------------------------------
+
+SCREEN_WIDTH = 128
+SCREEN_HEIGHT = 64
+
+
+def crc16(data):
+    """CRC-16/CCITT-FALSE: poly 0x1021, init 0xFFFF, no reflection, no final XOR."""
+    crc = 0xFFFF
+    for byte in data:
+        crc ^= byte << 8
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x1021 if crc & 0x8000 else crc << 1) & 0xFFFF
+    return crc
+
+
+def _with_crc(command, raw):
+    crc = crc16([command] + list(raw))
+    return list(raw) + [crc >> 8, crc & 0xFF]
+
+
+def framebuffer(pages):
+    """Replace the whole screen: 1024 bytes in SSD1306 page layout (see Canvas.pages).
+
+    No CRC and no ACK. Selects the pixel display.
+    """
+    pages = list(pages)
+    if len(pages) != SCREEN_WIDTH * SCREEN_HEIGHT // 8:
+        raise ValueError("a framebuffer is 1024 bytes, got %d" % len(pages))
+    return message(CMD_FRAMEBUFFER, pages)
+
+
+def rect(x, y, width, height, pixels, crc=True):
+    """Replace one region: rows of ceil(width/8) bytes, bit 7 leftmost. ACK/NACK reply."""
+    if not (0 <= x < SCREEN_WIDTH and 0 <= y < SCREEN_HEIGHT and width >= 1 and height >= 1
+            and x + width <= SCREEN_WIDTH and y + height <= SCREEN_HEIGHT):
+        raise ValueError("rectangle %r does not fit the screen" % ((x, y, width, height),))
+    pixels = list(pixels)
+    if len(pixels) != (width + 7) // 8 * height:
+        raise ValueError("rectangle needs %d pixel bytes, got %d"
+                         % ((width + 7) // 8 * height, len(pixels)))
+    raw = [x, y, width, height] + pixels
+    return message(CMD_RECT, _with_crc(CMD_RECT, raw) if crc else raw)
+
+
+def rect_address(x, y, width, height):
+    """The address an ACK/NACK for this rectangle carries."""
+    return (x, y, width, height)
+
+
+def clear():
+    """Black pixel screen. Selects the pixel display. ACK/NACK reply."""
+    return message(CMD_CLEAR)

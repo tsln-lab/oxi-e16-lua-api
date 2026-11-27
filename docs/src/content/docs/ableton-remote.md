@@ -17,7 +17,7 @@ and exit on quit. Off-line tests: `ableton/tests/`.
 | | Lua version | Remote Mode |
 |---|---|---|
 | E16 side | `scripts/live-device.lua`, uploaded in a scene | Nothing: the stock firmware |
-| Live side | `ableton/OXI_E16/` | `ableton/OXI_E16_Remote/` + `ableton/OXI_E16/` |
+| Live side | `ableton/OXI_E16/` | `ableton/OXI_E16_Remote/` (or `_Pixels`) + `ableton/OXI_E16/` |
 | Rings | 0–100 colour index, unipolar | **RGB**, **bipolar** for pan and other symmetric parameters |
 | Title | Device name | Device name, and for 1.5 s after a turn, **the parameter's name and value** |
 | Modes | E16 pages | Shift (below) |
@@ -41,15 +41,17 @@ transport.
 
 ## Setup
 
-1. Copy **both** `ableton/OXI_E16` and `ableton/OXI_E16_Remote` into Live's User Library
-   `Remote Scripts` folder. The Remote entry imports its implementation from the other
-   folder.
-2. Restart Live. In **Preferences → Link, Tempo & MIDI**, choose **OXI_E16_Remote** as a
+1. Copy `ableton/OXI_E16`, `ableton/OXI_E16_Remote` and `ableton/OXI_E16_Remote_Pixels`
+   into Live's User Library `Remote Scripts` folder. The Remote entries import their
+   implementation from `OXI_E16`.
+2. Restart Live. In **Preferences → Link, Tempo & MIDI**, choose **OXI_E16_Remote** (or
+   the experimental **OXI_E16_Remote_Pixels**, [below](#pixel-display-experimental)) as a
    Control Surface, with the E16 as Input and Output. Use the E16's **first** USB port.
 3. Turn **Track** off for the E16's input port, so turns and presses are not played into
    armed tracks.
-4. Don't run `OXI_E16` on the same port. It expects the Lua script, and the two would fight
-   over the device.
+4. Run only one of `OXI_E16`, `OXI_E16_Remote` and `OXI_E16_Remote_Pixels` on the E16.
+   `OXI_E16` expects the Lua script, and any two would fight over the device. Switching
+   between the Remote entries needs no change on the E16.
 
 The E16 enters Remote Mode within about a second of Live connecting, whatever scene it is
 on, and leaves it when Live quits or the surface is deselected.
@@ -173,10 +175,30 @@ logs the link, every SysEx and press, and the first draws, for bring-up.
    note 16 but doesn't say whether the firmware's own Shift functions are suspended in
    Remote Mode.
 
-## Not done yet
+## Pixel display (experimental)
 
-- **Pixel display.** Labels mode only, for now. The framebuffer would allow name *and* value
-  under every encoder, meters, or a playhead. It needs a font, plus the one-outstanding
-  ACK loop for partial updates.
+`OXI_E16_Remote_Pixels` is the same surface, `OxiE16RemotePixels`, with `display =
+"pixels"`. It draws the screen itself instead of using the firmware's labels layout. It
+runs on hardware but needs more work, so `OXI_E16_Remote` remains the stable entry.
+
+- **Layout** (`remote_display.py`): a 4 x 4 grid of 32 x 16 cells in Adafruit's classic
+  5x7 font (`font6x8.py`, BSD), each holding a 5-character name over a 5-character value.
+  `compact_value` keeps two significant digits and drops the unit first (`2.50k`,
+  `-12dB`). A turned encoder's cell is inverted, and a banner across the farthest row
+  shows its full name and value. Holding Shift, or a new device, bank or mixer page,
+  shows a banner with the title.
+- **Transport.** A full frame (`02`) whenever the whole screen changes, keepalives
+  included. Otherwise the script redraws the canvas each tick and sends the cells that
+  differ from what the E16 confirmed, as CRC-checked rectangles, one outstanding. The
+  next goes out from the ACK handler. A NACK falls back to a full frame; a missing ACK
+  (0.5 s) resends that cell.
+- **Found on hardware, 2026-11-26.** Rectangle ACKs arrive prefixed too
+  (`... 06 53 <packed 08 00 x y w h> F7`). Giving one region priority starves the rest:
+  while a parameter turns, it changes again before every ACK. The search for changed
+  cells therefore rotates.
+- An earlier layout, with an 8-pixel title bar and X11's 5x7 font at six characters per
+  cell, was too small to read on the device.
+
+## Not done yet
 - **Mute, solo, arm** on mixer presses. Presses are currently reserved for reset-to-default.
 - **Single-LED markers**, e.g. a modulation indicator over the value arc.

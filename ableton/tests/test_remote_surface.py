@@ -9,53 +9,16 @@ Live behaves this way. It does pin down what the surface does with the bytes it 
 
 import os
 import sys
-import types
 import unittest
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, ".."))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 
-# -- a fake ableton.v2 ---------------------------------------------------------
-
-class FakeControlSurface(object):
-    def __init__(self, c_instance, *a, **k):
-        self._c_instance = c_instance
-
-    def update_display(self):
-        pass
-
-    def disconnect(self):
-        pass
-
-    def build_midi_map(self, handle):
-        pass
-
-    def receive_midi(self, midi_bytes):
-        raise AssertionError("base receive_midi must not be reached")
-
-    def schedule_message(self, delay, callback):
-        self._c_instance.scheduled.append(callback)
-
-    def _send_midi(self, message):
-        self._c_instance.sent.append(tuple(message))
-
-
-def _install_fake_live():
-    ableton = types.ModuleType("ableton")
-    v2 = types.ModuleType("ableton.v2")
-    cs = types.ModuleType("ableton.v2.control_surface")
-    cs.ControlSurface = FakeControlSurface
-    ableton.v2 = v2
-    v2.control_surface = cs
-    sys.modules.update({"ableton": ableton, "ableton.v2": v2,
-                        "ableton.v2.control_surface": cs})
-
-
-_install_fake_live()
+from fake_live import FakeControlSurface  # noqa: E402,F401  (installs the fake)
 from OXI_E16 import remote_protocol as rp  # noqa: E402
 from OXI_E16.remote_surface import OxiE16Remote  # noqa: E402
 import OXI_E16.remote_surface as rs  # noqa: E402
+from OXI_E16 import remote_display as rd  # noqa: E402
 
 
 class Listenable(object):
@@ -150,6 +113,7 @@ ENTRY_ACK = rp.HEADER + (rp.CATEGORY, rp.REPLY_ACK, 0xF7)  # as the hardware sen
 
 
 class Surface(unittest.TestCase):
+    display = "labels"
 
     def setUp(self):
         # On/off switch first, as on every Live device; SKIP_PARAMS drops it.
@@ -157,7 +121,7 @@ class Surface(unittest.TestCase):
             Param("Param %d" % i, 0, 1, 0.5) for i in range(1, 21)]
         self.song, self.device = make_song(self.params)
         self.c = FakeCInstance(self.song)
-        self.s = OxiE16Remote(self.c)
+        self.s = (rs.OxiE16RemotePixels if self.display == "pixels" else OxiE16Remote)(self.c)
 
     def tick(self, n=1):
         for _ in range(n):
@@ -370,6 +334,243 @@ class Surface(unittest.TestCase):
         self.s._step(1)   # only 4 tracks: nowhere to go
         self.assertEqual(self.s._page, rs.FIRST_MIXER_PAGE)
 
+
+def ink(canvas, key):
+    """Lit pixels in a region."""
+    return sum(bin(b).count("1") for b in canvas.region_bytes(*rd.region(key)))
+
+
+class PixelSurface(Surface):
+    display = "pixels"
+
+    def rect_ack(self, message):
+        raw = rp.unpack7(list(message[len(rp.HEADER) + 2:-1]))
+        reply = [rp.CMD_RECT, 0] + raw[:4]
+        return rp.HEADER + (rp.REPLY_ACK,) + tuple(rp.pack7(reply)) + (0xF7,)
+
+    def screen(self):
+        """Rebuild what the E16 shows from the full frame and acknowledged rectangles."""
+        canvas = rd.Canvas()
+        for m in self.all_sent:
+            body = m[len(rp.HEADER) + 1:]
+            if body[0] == rp.CMD_FRAMEBUFFER:
+                pages = rp.unpack7(list(body[1:-1]))
+                for i, byte in enumerate(pages):
+                    x, page = i % 128, i // 128
+                    for bit in range(8):
+                        canvas.pixel(x, page * 8 + bit, bool(byte >> bit & 1))
+            elif body[0] == rp.CMD_RECT:
+                raw = rp.unpack7(list(body[1:-1]))
+                x, y, w, h = raw[:4]
+                pixels = raw[4:4 + (w + 7) // 8 * h]
+                for row in range(h):
+                    for col in range(w):
+                        byte = pixels[row * ((w + 7) // 8) + col // 8]
+                        canvas.pixel(x + col, y + row, bool(byte & (0x80 >> (col % 8))))
+        return canvas
+
+    def setUp(self):
+        Surface.setUp(self)
+        self.all_sent = []
+        real = self.c.sent
+
+        class Recorder(list):
+            def append(inner, item):
+                self.all_sent.append(item)
+                list.append(inner, item)
+        self.c.sent = Recorder(real)
+
+    def expected(self, draw):
+        canvas = rd.Canvas()
+        draw(canvas)
+        return canvas
+
+    # Labels-specific behaviour does not apply here.
+    def test_labels_skip_device_switch(self):
+        pass
+
+    def test_turn_shows_name_and_value(self):
+        pass
+
+    def test_value_display_reverts(self):
+        pass
+
+    def test_keepalive_ack_repaints(self):
+        self.link()
+        self.tick(rs.KEEPALIVE_TICKS)
+        self.c.sent[:] = []
+        self.s.receive_midi(ENTRY_ACK)
+        self.tick()
+        self.assertEqual(len(self.sent_with(rp.CMD_FRAMEBUFFER)), 1)
+
+    def test_shift_tap_toggles_mixer(self):
+        self.link()
+        self.s.receive_midi((0x90, 16, 127))
+        self.s.receive_midi((0x80, 16, 0))
+        self.tick()
+        self.assertEqual(self.s._page, rs.FIRST_MIXER_PAGE)
+        self.s.receive_midi((0x90, 16, 127))
+        self.s.receive_midi((0x90, 16, 0))
+        self.assertEqual(self.s._page, rs.DEVICE_PAGE)
+
+    def test_ack_draws_labels_and_all_rings(self):
+        self.link()
+        ring = self.sent_with(rp.CMD_RING)[-1]
+        self.assertEqual(len(rp.unpack7(list(ring[len(rp.HEADER) + 2:-1]))), 7 * 16)
+
+    def test_shift_bank_survives_fresh_device_wrappers(self):
+        pass  # covered in labels mode; the bank logic is display-independent
+
+    def test_swapping_device_survives_dead_listeners(self):
+        pass  # likewise
+
+    # -- pixels
+
+    def ack_all(self, rounds=40):
+        """Answer every rectangle as the E16 would, until nothing more is sent."""
+        for _ in range(rounds):
+            rects = self.sent_with(rp.CMD_RECT)
+            self.c.sent[:] = []
+            if not rects:
+                return
+            for m in rects:
+                self.s.receive_midi(self.rect_ack(m))
+
+    def settle(self, ticks=1):
+        for _ in range(ticks):
+            self.tick()
+            self.ack_all()
+
+    def cell(self, canvas, cell):
+        return canvas.region_bytes(*rd.region(cell))
+
+    def test_link_sends_one_full_frame_and_no_labels(self):
+        self.link()
+        self.assertEqual(len(self.sent_with(rp.CMD_FRAMEBUFFER)), 1)
+        self.assertEqual(self.sent_with(rp.CMD_LABELS), [])
+        frame = self.sent_with(rp.CMD_FRAMEBUFFER)[0]
+        self.assertEqual(len(rp.unpack7(list(frame[len(rp.HEADER) + 2:-1]))), 1024)
+
+    def test_frame_shows_cells_and_device_banner(self):
+        self.link()
+        want = self.expected(lambda c: (rd.draw_cell(c, 4, "Para5", "0.50"),
+                                        rd.draw_banner(c, 0, "Filter 1/2")))
+        got = self.screen()
+        self.assertEqual(self.cell(got, 4), self.cell(want, 4))
+        self.assertEqual(self.cell(got, 0), self.cell(want, 0))
+
+    def test_device_banner_goes_away(self):
+        self.link()
+        self.settle(rs.VALUE_SHOW_TICKS + 2)
+        want = self.expected(lambda c: rd.draw_cell(c, 0, "Para1", "0.50"))
+        self.assertEqual(self.cell(self.screen(), 0), self.cell(want, 0))
+
+    def test_turn_sends_rects_one_at_a_time(self):
+        self.link()
+        self.settle(rs.VALUE_SHOW_TICKS + 2)
+        self.c.sent[:] = []
+        self.s.receive_midi((0xB0, 1, 0x40 - 0x30))  # encoder 1 up by 16
+        self.tick()
+        self.assertEqual(len(self.sent_with(rp.CMD_RECT)), 1)
+        first = self.sent_with(rp.CMD_RECT)[0]
+        self.c.sent[:] = []
+        self.s.receive_midi(self.rect_ack(first))
+        self.assertEqual(len(self.sent_with(rp.CMD_RECT)), 1)  # the ACK released the next
+
+    def test_turn_highlights_cell_and_banners_the_value(self):
+        self.link()
+        self.s.receive_midi((0xB0, 1, 0x7F))
+        self.settle(2)
+        got = self.screen()
+        want = self.expected(lambda c: (rd.draw_cell(c, 0, "Para1", "0.50", True),
+                                        rd.draw_banner(c, 3, "Param 1", "0.50")))
+        self.assertEqual(self.cell(got, 0), self.cell(want, 0))
+        for cell in (12, 13, 14, 15):
+            self.assertEqual(self.cell(got, cell), self.cell(want, cell))
+
+    def test_bottom_encoder_banners_the_top_row(self):
+        self.link()
+        self.s.receive_midi((0xB0, 14, 0x7F))   # encoder 14, bottom row
+        self.settle(2)
+        want = self.expected(lambda c: rd.draw_banner(c, 0, "Param 14", "0.50"))
+        self.assertEqual(self.cell(self.screen(), 1), self.cell(want, 1))
+
+    def test_highlight_clears(self):
+        self.link()
+        self.s.receive_midi((0xB0, 1, 0x7F))
+        self.settle(rs.VALUE_SHOW_TICKS + 3)
+        got = self.screen()
+        want = self.expected(lambda c: rd.draw_cell(c, 0, "Para1", "0.50"))
+        self.assertEqual(self.cell(got, 0), self.cell(want, 0))
+        want = self.expected(lambda c: rd.draw_cell(c, 12, "Par13", "0.50"))
+        self.assertEqual(self.cell(got, 12), self.cell(want, 12))   # the banner went too
+
+    def test_shift_shows_device_banner(self):
+        self.link()
+        self.settle(rs.VALUE_SHOW_TICKS + 2)
+        self.s.receive_midi((0x90, 16, 127))
+        self.settle(2)
+        want = self.expected(lambda c: rd.draw_banner(c, 0, "Filter 1/2", "13 < bank > 16"))
+        self.assertEqual(self.cell(self.screen(), 2), self.cell(want, 2))
+
+    def test_cells_are_not_starved_by_a_changing_cell(self):
+        # A continuous turn on encoder 1, while encoder 2's value also changes once.
+        # Encoder 2 must get through even though cell 0 is always different again by the
+        # time each ACK arrives.
+        self.link()
+        self.settle(rs.VALUE_SHOW_TICKS + 2)
+        self.params[2].value = 0.9
+        self.s.receive_midi((0xB0, 1, 0x08))
+        self.tick()
+        sent = []
+        for _ in range(12):
+            rect = [m for m in self.all_sent if m[len(rp.HEADER) + 1] == rp.CMD_RECT][-1]
+            sent.append(tuple(rp.unpack7(list(rect[len(rp.HEADER) + 2:-1]))[:4]))
+            self.s.receive_midi((0xB0, 1, 0x08))
+            self.s.receive_midi(self.rect_ack(rect))
+        self.assertIn(rd.region(1), sent)
+        self.assertGreaterEqual(sent.count(rd.region(0)), 3)
+
+    def test_unchanged_screen_sends_nothing(self):
+        self.link()
+        self.settle(rs.VALUE_SHOW_TICKS + 2)
+        self.c.sent[:] = []
+        self.tick(3)
+        self.assertEqual(self.sent_with(rp.CMD_RECT), [])
+
+    def test_lost_rect_is_retried(self):
+        self.link()
+        self.s.receive_midi((0xB0, 1, 0x7F))
+        self.tick()
+        self.c.sent[:] = []
+        self.tick(rs.RECT_TIMEOUT_TICKS + 1)
+        self.assertGreaterEqual(len(self.sent_with(rp.CMD_RECT)), 1)
+
+    def test_nack_falls_back_to_full_frame(self):
+        self.link()
+        self.s.receive_midi((0xB0, 1, 0x7F))
+        self.tick()
+        rect = self.sent_with(rp.CMD_RECT)[-1]
+        raw = rp.unpack7(list(rect[len(rp.HEADER) + 2:-1]))
+        nack = rp.HEADER + (rp.REPLY_NACK,) + tuple(rp.pack7([rp.CMD_RECT, 3] + raw[:4])) \
+            + (0xF7,)
+        self.c.sent[:] = []
+        self.s.receive_midi(nack)
+        self.tick()
+        self.assertEqual(len(self.sent_with(rp.CMD_FRAMEBUFFER)), 1)
+
+
+class EntryPoints(unittest.TestCase):
+    """Each Control Surface folder builds its own variant."""
+
+    def test_each_entry_builds_its_variant(self):
+        import importlib
+        for package, display in (("OXI_E16_Remote", "labels"),
+                                 ("OXI_E16_Remote_Pixels", "pixels")):
+            song, _ = make_song([Param("Device On", 0, 1, 1, quantized=True)])
+            surface = importlib.import_module(package).create_instance(FakeCInstance(song))
+            self.assertIsInstance(surface, OxiE16Remote)
+            self.assertEqual(surface.display, display, package)
 
 if __name__ == "__main__":
     unittest.main()

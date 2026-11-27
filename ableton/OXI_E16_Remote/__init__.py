@@ -4,7 +4,8 @@ The implementation lives in the sibling OXI_E16 package (remote_surface.py), so 
 BOTH folders side by side in Live's Remote Scripts folder. Live puts that folder on the
 import path, which is what makes the absolute import below work.
 
-Pick this entry OR "OXI_E16" in Live's Control Surface list, not both on the same port:
+Pick one of "OXI_E16", this entry, or "OXI_E16_Remote_Pixels" (the experimental pixel
+display) in Live's Control Surface list, never two on the same port:
 this one switches the E16 into Remote Mode, which the Lua version does not expect.
 """
 
