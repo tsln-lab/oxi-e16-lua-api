@@ -522,7 +522,11 @@ class OxiE16(ControlSurface):
         for subject, event, callback in store:
             try:
                 getattr(subject, "remove_%s_listener" % event)(callback)
-            except (RuntimeError, AttributeError):
+            except Exception:
+                # Teardown must finish whatever happened to the subject. A deleted device
+                # (swapped, or removed) raises Boost.Python.ArgumentError, a TypeError,
+                # not RuntimeError; letting it escape aborts the rebind halfway and
+                # leaves every slot bound to the dead device's parameters.
                 pass
         del store[:]
 
@@ -617,7 +621,11 @@ class OxiE16(ControlSurface):
             return slots, NO_DEVICE_TITLE
         # Selecting a different device starts at its first bank; staying on one keeps the
         # bank across a rename, a value move, or a trip to the mixer and back.
-        if device is not self._bound_device:
+        # Compare with ==, not `is`: Live hands out a fresh Python wrapper on every read
+        # of selected_device, so identity never matches and every rebind looked like a
+        # new device, snapping back to bank 0 (seen on hardware 2026-11-26). Live's
+        # wrappers compare equal when they refer to the same device.
+        if self._bound_device is None or device != self._bound_device:
             self._bound_device = device
             self._bank = 0
         self._listen(device, "name", self._on_appearance_changed)
