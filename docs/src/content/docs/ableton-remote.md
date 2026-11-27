@@ -182,11 +182,14 @@ logs the link, every SysEx and press, and the first draws, for bring-up.
 runs on hardware but needs more work, so `OXI_E16_Remote` remains the stable entry.
 
 - **Layout** (`remote_display.py`): a 4 x 4 grid of 32 x 16 cells in Adafruit's classic
-  5x7 font (`font6x8.py`, BSD), each holding a 5-character name over a 5-character value.
-  `compact_value` keeps two significant digits and drops the unit first (`2.50k`,
-  `-12dB`). A turned encoder's cell is inverted, and a banner across the farthest row
+  5x7 font (`font6x8.py`, BSD). Each cell holds the parameter's name, up to 5 characters
+  and centred. A turned encoder's cell is inverted, and a banner across the farthest row
   shows its full name and value. Holding Shift, or a new device, bank or mixer page,
   shows a banner with the title.
+- **Values under the names** are available with `cell_values = True` on
+  `OxiE16RemotePixels`. `compact_value` fits them to 5 characters, keeping two
+  significant digits and dropping the unit first (`2.50k`, `-12dB`). Off by default: a
+  name and a value in every cell was too much to read at once (2026-11-27).
 - **Transport.** A full frame (`02`) whenever the whole screen changes, keepalives
   included. Otherwise the script redraws the canvas each tick and sends the cells that
   differ from what the E16 confirmed, as CRC-checked rectangles, one outstanding. The

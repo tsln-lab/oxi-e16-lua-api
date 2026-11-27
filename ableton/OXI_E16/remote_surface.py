@@ -104,6 +104,7 @@ class OxiE16Remote(OxiE16):
     # "labels": the firmware's layout, a 15-character title and one label per encoder.
     # "pixels": the script draws the screen itself (OxiE16RemotePixels).
     display = "labels"
+    cell_values = False
 
     def __init__(self, c_instance, *a, **k):
         # Set before the base __init__, which already rebinds and so reaches the
@@ -397,10 +398,11 @@ class OxiE16Remote(OxiE16):
             entry = self._slot_at(cell)
             if entry is None:
                 continue
+            value = (rd.compact_value(value_text(entry.parameter))
+                     if self.cell_values else None)
             rd.draw_cell(canvas, cell,
                          abbreviate(entry.name or entry.label, rd.CELL_CHARS),
-                         rd.compact_value(value_text(entry.parameter)),
-                         cell == shown)
+                         value, cell == shown)
         param = self._param_at(shown) if shown is not None else None
         if param is not None:
             entry = self._slot_at(shown)
@@ -579,3 +581,7 @@ class OxiE16RemotePixels(OxiE16Remote):
     """
 
     display = "pixels"
+    # Each cell shows its parameter's name. With this on, its value goes underneath;
+    # that proved too much to read at once (hardware, 2026-11-27). The value of the
+    # encoder being turned is in the banner either way.
+    cell_values = False

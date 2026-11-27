@@ -3,7 +3,8 @@
 Pure Python with no Live imports, so it can be tested off-line.
 
 Layout, in pixels: a 4 x 4 grid of 32 x 16 cells, in encoder order (left to right, top
-to bottom), in a 6x8 font. Each cell has two lines of five characters:
+to bottom), in a 6x8 font. Each cell holds the parameter's name, up to five characters,
+centred; or, if the surface asks for values too, two lines:
 
     line 1   the parameter's name
     line 2   its value
@@ -103,10 +104,18 @@ class Canvas(object):
         return out
 
 
-def draw_cell(canvas, cell, name, value, highlighted=False):
+def draw_cell(canvas, cell, name, value=None, highlighted=False):
+    """A cell: the name over the value, or with no value, the name alone and centred."""
     x, y, width, height = region(cell)
     canvas.fill(x, y, width, height, highlighted)
     ink = not highlighted
+    if value is None:
+        name = (name or "")[:CELL_CHARS]
+        # The last glyph's trailing blank column does not count towards the width.
+        used = max(0, len(name) * font.ADVANCE - 1)
+        canvas.text(x + (width - used) // 2, y + (height - LINE) // 2, name, CELL_CHARS,
+                    ink)
+        return
     canvas.text(x + 1, y, name, CELL_CHARS, ink)
     canvas.text(x + 1, y + LINE, value, CELL_CHARS, ink)
 

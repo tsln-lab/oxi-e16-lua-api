@@ -86,6 +86,15 @@ class CanvasLayout(unittest.TestCase):
         self.assertTrue(lit)
         self.assertTrue(all(x <= xx < x + w and y <= yy < y + h for xx, yy in lit))
 
+    def test_name_only_is_centred(self):
+        canvas = rd.Canvas()
+        rd.draw_cell(canvas, 0, "Pan")           # 3 glyphs: 17 pixels wide, 7 tall
+        lit = [(x, y) for y in range(16) for x in range(32) if canvas.get(x, y)]
+        xs, ys = [x for x, _ in lit], [y for _, y in lit]
+        self.assertEqual((min(xs) + max(xs)) // 2, 15)
+        self.assertIn(min(ys), (4, 5))
+        self.assertLessEqual(max(ys), 11)
+
     def test_highlight_inverts(self):
         plain, lit = rd.Canvas(), rd.Canvas()
         rd.draw_cell(plain, 0, "Freq", "2.5k")
