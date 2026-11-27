@@ -12,8 +12,9 @@ scene exits and power cycles.
 - Variables are **per scene** — two scenes can each have a `"cutoff"` without interfering.
 - The store is loaded from flash **before the script runs**, so persisted values are
   already present when `page.onInit` is called.
-- The user edits them at runtime via the device's variable menu
-  (control editor → Scene tab → *Script Variables*).
+- The user edits them at runtime via the device's variable menu: hold an encoder and tap
+  Shift to open the control editor, press Shift + encoder 3 for the Scene tab, then choose
+  *Script Variables*. *Vestal, hardware.*
 
 ## `var.register(name, type, default)`
 
@@ -28,6 +29,36 @@ no-op**, so re-running the script (hot reload) preserves the stored value.
 
 Edge cases: registrations past the per-scene capacity are **dropped**. Re-registering an
 existing name with a different type does **not** update the type — the original wins.
+
+**The capacity is 32 variables per scene**, each stored as a 32-bit value. The guide never
+gives the number. *Vestal, firmware (1.2.0).*
+
+:::caution[Variables outlive the script that registered them]
+They belong to the **scene**, not the script. Names an older version of a script
+registered keep occupying the 32 slots, so a new version's registrations can silently fail.
+Its `var.get` then returns `nil`, and `onInit` errors out partway. *Vestal, model;
+suspected on hardware.* Stamp a layout version and wipe on mismatch:
+
+```lua
+local LAYOUT = 3
+function page.onInit()
+  var.register("ver", "int", 0)
+  if var.get("ver") ~= LAYOUT then
+    var.deleteAll()
+    var.register("ver", "int", LAYOUT)
+  end
+  var.register("channel", "int", 1)
+  -- ...
+end
+```
+
+The same applies across *different* scripts loaded into one scene.
+:::
+
+Variables live **outside the Lua heap**, and `var.set` only writes RAM, so it is cheap
+enough to call on every edit. That makes them a way to hold state without spending script
+memory. *Vestal, firmware.* Packed values have been kept below 2^24 in OXI's example,
+probably because of 32-bit float precision. *OXI example.*
 
 ## `var.get(name)`
 
@@ -53,6 +84,11 @@ Remove one variable (subsequent `var.get` returns `nil`) or wipe the whole store
 
 ## Full example
 
+OXI's example, as given. The `%.1f` line may render blank on the device
+([Execution model](/oxi-e16-lua-api/execution-model/#runtime-environment)). The
+`sendCC` call also passes the 1-based `channel` variable straight through as a 0-based
+MIDI channel.
+
 ```lua
 function page.onInit()
   var.register("channel", "int",   1)
@@ -66,7 +102,7 @@ end
 function refresh()
   slots.update(13, "ch:" .. var.get("channel"))
   slots.update(14, "cc:" .. var.get("base_cc"))
-  slots.update(15, string.format("x%.1f", var.get("scale")))
+  slots.update(15, string.format("x%.1f", var.get("scale")))  -- may print nothing: see note
   slots.update(16, var.get("muted") and "MUTE" or "LIVE")
 end
 

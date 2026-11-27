@@ -20,7 +20,7 @@ they are the standard way to declare the initial setup.
 
 | Key | Type | Required | Default | Meaning |
 |---|---|---|---|---|
-| `id` | int | **yes** | — | Script ID. Identifies this **turn destination or push action** in callbacks as `enc.id`. |
+| `id` | int | **yes** | — | Script ID. Identifies this **turn destination or push action** in callbacks as `enc.id`. The turn-action editor allows **0–254**; `255` is what ordinary controls report. |
 | `abbr` | string | * | — | On-device encoder label, max 4 chars. If omitted, derived from the first 4 chars of `name`. |
 | `name` | string | * | — | Display name in the App's parameter list. If omitted, falls back to `abbr`. |
 | `desc` | string | no | — | Description shown in the App only, never on the device. |
@@ -47,7 +47,7 @@ deliberate way to move several controls at once; reusing it by accident is actio
 distance. See [controller](/oxi-e16-lua-api/api/controller/).
 
 Assignment directives are ordinary Lua comments, so they are stripped before upload and
-**do not count toward the 8000-byte script limit**. Declare as many as the script needs.
+**do not count toward the 8192-byte script limit**. Declare as many as the script needs.
 
 ## Acceleration modes (`accel`)
 

@@ -70,18 +70,23 @@ that first.
 
 Each column is tinted with its track's colour in Live, so a strip reads as one track. This
 is the one place the script takes a ring over: colour is only reachable through
-`leds.update`, which **owns** the ring until an explicit `leds.reset`
-([leds](/oxi-e16-lua-api/api/leds/)). Three consequences, all handled in
+`leds.update`, which overrides the ring **for that script ID** until `leds.resetById`
+([leds](/oxi-e16-lua-api/api/leds/)). Two consequences, both handled in
 `src/live-device.lua`:
 
-- The script draws those rings itself on every value change *and* every turn — the
-  firmware has stopped drawing them, so a turn would otherwise move nothing.
-- Every ring is handed back on the way out of a mixer page. Overlays are keyed by physical
-  position and survive a page change, so a colour left behind reappears under whatever
-  occupies that encoder next.
-- `leds.reset` takes a **position** where `leds.update` takes an **ID**, so giving a ring
-  back relies on assignment *N* sitting on encoder *N*. That is the documented setup, but
-  colour is the only feature that depends on it.
+- The script draws those rings itself on every value change, because the firmware has
+  stopped drawing them from the value.
+- Every coloured ID is released with `leds.resetById` on every page change. Since 1.3.0
+  ID state **follows the ID onto every page**, and every page here uses IDs 1–16, so a
+  mixer page's colours would otherwise carry onto the device page. Live's reply to the
+  page-change hello re-colours whatever the new page wants.
+
+:::caution[Changed in 1.3.0]
+Under 1.2.0 the override belonged to the physical ring and was released with
+`leds.reset(index)`, which relied on assignment *N* sitting on encoder *N*. Since 1.3.0
+`leds.reset` clears only position overrides, so the old code would have left colours
+stuck. The script now uses `leds.resetById`, which also removes the position dependency.
+:::
 
 Device pages send no colour and leave the rings to the firmware, so nothing is owned there.
 
@@ -113,11 +118,12 @@ listening and echo suppression are shared — only the binding and labelling dif
 
 ## Why SysEx, in both directions
 
-**`controller.onSysex` is the only inbound callback the firmware offers**
-([Callbacks](/oxi-e16-lua-api/callbacks/)). Incoming CC and notes never reach a script — the
-same gap that makes MIDI clock invisible and leaves script LFOs free-running
-([Patterns](/oxi-e16-lua-api/patterns/)) — so parameter names and values can only arrive as
-SysEx. That part is forced, not chosen.
+Until API 1.3.0 **`controller.onSysex` was the only inbound callback the firmware
+offered** ([Callbacks](/oxi-e16-lua-api/callbacks/)), so parameter names and values could
+only arrive as SysEx. 1.3.0 added [`midi.listen` / `midi.onCC`](/oxi-e16-lua-api/api/midi/#midi-input),
+so values *could* now come in as CC. They would be 7-bit only, though, where this protocol
+carries 14, and names are text, which only SysEx can carry. SysEx inbound is still the
+right call, and now it is a choice rather than forced.
 
 Using SysEx for the return path too is the choice, and it pays off on the Live side: no
 MIDI map. Each CC would have to be registered with `forward_midi_cc` inside
@@ -171,12 +177,11 @@ takes an encoder **position**, which a script only learns from `enc.index` on a 
 cannot paint a control nobody has touched yet ([slots](/oxi-e16-lua-api/api/slots/)) — and a
 display that only appears after you fiddle with it is not a display.
 
-`leds.update` *could* do the ring half, since [1.2.0 changed it to take a script
-ID](/oxi-e16-lua-api/api/leds/) rather than a position. There is still no reason to use it.
-Writing `"v"` is needed anyway so the next turn continues from where Live actually is, the
-firmware draws the ring from that value for free, and taking the ring over means owning it
-until an explicit `leds.reset` — on the **current page only**, where `controller.set`
-reaches every page.
+`leds.update` *could* do the ring half, since it takes a script ID. There is still no
+reason to use it for value. Writing `"v"` is needed anyway so the next turn continues from
+where Live actually is, the firmware draws the ring from that value for free, and an ID
+override has to be released explicitly with `leds.resetById`. Colour is the one thing
+that justifies it.
 
 So: no position dependency, no page dependency, and nothing to tear down in `onPageChange`
 — which is exactly where overlays leak, being keyed by physical encoder position rather
@@ -193,17 +198,17 @@ playback, the Random special function and group moves. An ordinary control has n
 ([Gotchas](/oxi-e16-lua-api/gotchas/)) — here, sending someone else's value to Live under
 whatever parameter slot the stray id happened to name.
 
-The handler range-checks first, which covers `nil` and `0`, the two plausible values for an
-unclaimed control:
+The handler range-checks first:
 
 ```lua
 local id = enc.id
 if not id or id < 1 or id > SLOTS then return end
 ```
 
-What that cannot cover is a **stale** id landing inside 1–16, and
-[open question 3](/oxi-e16-lua-api/open-questions/) has not settled which of the three the
-firmware actually reports. Until it does, keep ordinary CC controls off this script's page.
+An ordinary control reports **`enc.id == 255`** regardless of any Script ID stored on it
+(1.2.0 release notes, 1.3.0 guide), so the check rejects it. The old worry, a *stale* id
+landing inside 1–16, is ruled out by that documentation. Ordinary CC controls can share
+this script's page.
 
 ## Setup
 
@@ -219,7 +224,7 @@ Restart Live, then in **Preferences → Link, Tempo & MIDI** set a Control Surfa
 
 **E16** — build with `mise exec -- lua build.lua`, upload the generated
 `scripts/live-device.lua` in the OXI App, and drop parameters `Param 1`–`Param 16` onto
-encoders 1–16. The built script is about 1.6 KB of the 8000-byte budget.
+encoders 1–16. The built script is about 2.6 KB of the 8192-byte budget.
 
 Select a device in Live. The header shows the device name and the encoders show its
 parameters.
@@ -257,7 +262,7 @@ turn that overtakes a page change would otherwise be applied to the wrong thing 
 Live drops a turn whose page does not match what it has bound, and catches up.
 
 Neither side acts on its own outbound commands, so a MIDI loopback cannot make the script
-talk to itself. Nor can an inbound value: 1.2.0 states that `controller.set` is a direct
+talk to itself. Nor can an inbound value: the guide states that `controller.set` is a direct
 setter and **does not raise `onEncoderTurn`**
 ([controller](/oxi-e16-lua-api/api/controller/)), so writing a value from Live cannot bounce
 straight back out as a turn.

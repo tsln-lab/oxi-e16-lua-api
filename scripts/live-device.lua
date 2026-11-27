@@ -42,12 +42,12 @@
 -- so one repaint covers all of them, and only the page you are looking at is visible
 -- anyway. Each page change triggers a fresh repaint for that page.
 --
--- Why SysEx in both directions: `controller.onSysex` is the ONLY inbound callback the
--- firmware offers. Incoming CC and notes never reach a script, so parameter names and
--- values can only arrive as SysEx — and once SysEx is the return path, using it outbound
--- too keeps one framing for both. It also means the Live side needs no MIDI map: Live
--- forwards SysEx to a control surface unconditionally, while CC has to be registered
--- with `forward_midi_cc` in `build_midi_map` before the script ever sees it.
+-- Why SysEx in both directions: names are text, and SysEx is the only inbound path that
+-- carries text. API 1.3.0 added `midi.listen` / `midi.onCC`, so values alone could now
+-- arrive as CC -- but only 7-bit, and the names would still need SysEx, so one framing for
+-- both directions still wins. It also means the Live side needs no MIDI map: Live forwards
+-- SysEx to a control surface unconditionally, while CC has to be registered with
+-- `forward_midi_cc` in `build_midi_map` before the script ever sees it.
 --
 -- Display strategy: `controller.set` does both halves, and nothing else is needed.
 --
@@ -63,15 +63,15 @@
 -- Parameter slot N is script ID N, and the labels never need a position.
 --
 -- The rings are the exception. Live sends a colour per slot so a mixer column reads as one
--- track, and colour is only reachable through `leds.update`, which TAKES OWNERSHIP of the
--- ring until an explicit `leds.reset`. So for coloured slots this script must draw the
--- ring itself on every change -- and hand it back on the way out, or the colour leaks onto
--- whatever occupies that encoder next. Slots Live sends no colour for are left alone and
--- the firmware keeps drawing them from the value, which is what device pages do.
+-- track, and colour is only reachable through `leds.update`, which overrides the ring for
+-- that script ID until `leds.resetById`. So for coloured slots this script must draw the
+-- ring itself on every change. Slots Live sends no colour for are left alone and the
+-- firmware keeps drawing them from the value, which is what device pages do.
 --
--- `leds.reset` takes a POSITION where `leds.update` takes an ID, so giving a ring back
--- relies on assignment N sitting on encoder N. That is the documented setup, but it is
--- load-bearing here in a way it is not anywhere else in this script.
+-- Since API 1.3.0 the override is remembered PER SCRIPT ID and follows that ID onto every
+-- page. Every page here uses IDs 1-16, so a mixer page's colours would carry straight onto
+-- the device page -- hence releasing them on every page change. `leds.reset(index)` no
+-- longer does this: it clears only position-based overrides, which this script never sets.
 --
 -- Build with: mise exec -- lua build.lua
 
@@ -132,13 +132,13 @@ local function paint(id, v)
     end
 end
 
--- Give every ring back. Rings are keyed by physical position and survive a page change,
--- so a colour left behind reappears under whatever lands on that encoder next.
+-- Give every ring back. ID overrides follow their ID across pages, and every page shares
+-- IDs 1-16, so a colour left behind reappears on whatever page comes next.
 local function release_rings()
-    for i = 1, SLOTS do
-        if colours[i] then
-            leds.reset(i)
-            colours[i] = nil
+    for id = 1, SLOTS do
+        if colours[id] then
+            leds.resetById(id)
+            colours[id] = nil
         end
     end
 end
@@ -162,15 +162,10 @@ function page.onInit()
 end
 
 function controller.onEncoderTurn(enc)
-    -- Since API 1.2.0 this fires for ordinary controls too, not just the ones our
-    -- assignments claim -- and also for recorder playback, Random and group moves. An
-    -- ordinary control has no meaningful `enc.id`, so acting on one would send a stranger's
-    -- value to Live under some other parameter's slot. Range-check before trusting it: the
-    -- test covers `nil` and `0`, the two plausible values for an unclaimed control.
-    --
-    -- What it cannot cover is a stale id that happens to land in 1..16 -- open question 3
-    -- has not settled which of the three the firmware actually reports. Until it does,
-    -- keep ordinary CC controls off this script's page.
+    -- This fires for ordinary controls too, not just the ones our assignments claim -- and
+    -- also for recorder playback, Random and group moves. Since 1.2.0 an ordinary control
+    -- reports `enc.id == 255` whatever Script ID it may have stored, so the range check
+    -- rejects it; `nil` is covered too, for safety.
     local id = enc.id
     if not id or id < 1 or id > SLOTS then return end
 
@@ -209,7 +204,7 @@ function controller.onSysex(b)
             if colour <= 100 then
                 colours[id] = colour
             elseif colours[id] then
-                leds.reset(id)      -- position, by the assignment-order convention
+                leds.resetById(id)
                 colours[id] = nil
             end
             controller.set(id, { v = v, n = text(b, 8) })
@@ -227,7 +222,7 @@ function controller.onSysex(b)
     -- CMD_NUDGE and CMD_HELLO are ours, outbound only. Ignoring them means a MIDI loopback
     -- cannot make the script talk to itself.
     --
-    -- Nor can a value from Live: 1.2.0 states that `controller.set` is a direct setter and
+    -- Nor can a value from Live: the guide states that `controller.set` is a direct setter and
     -- does not raise `onEncoderTurn`, so writing a value here cannot bounce back out as a
     -- CMD_SET. The echo suppression that matters is all on the Live side.
 end
@@ -247,9 +242,9 @@ function controller.onEncoderPress(enc)
 end
 
 function page.onPageChange(previous, current)
-    -- Hand back every ring before asking for the new page. Overlays are keyed by physical
-    -- position, not by page, so a colour kept here would land on whatever this encoder
-    -- becomes. Live's reply re-colours whatever the new page actually wants.
+    -- Hand back every ring before asking for the new page. ID overrides follow the ID, and
+    -- every page shares IDs 1-16, so a colour kept here would land on the same slot of the
+    -- new page. Live's reply re-colours whatever the new page actually wants.
     release_rings()
     hello(current)
 end

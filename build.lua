@@ -16,11 +16,17 @@
 
 local SRC = "src"
 local OUT = "scripts"
--- 8000 bytes of uploaded size, per the Lua Scripting API Guide v1.2.0, which documents the
--- editor's counter as `uploaded-size / 8000`. This supersedes the manual's contradictory
--- 4000-byte figure. upload_size() below only strips comments, while the App also minifies
+-- 8192 bytes of uploaded size, per the Lua Scripting API Guide v1.3.0, which documents the
+-- editor's counter as `uploaded-size / 8192` (1.2.0 said 8000; the manual said 4000).
+-- upload_size() below only strips comments, while the App also minifies
 -- (renaming locals), so a script measuring slightly over here may still fit.
-local LIMIT = 8000
+local LIMIT = 8192
+-- Past this size, compile memory rather than byte size is the likely limit. Scripts are
+-- compiled on the device, and on 1.3.0 a compile peak above ~28.6 KB fails with
+-- "compile: not enough memory" -- table literals and long and/or chains cost the most.
+-- 6000 is a nudge, not a measurement: 7.8 KB scripts have loaded, and smaller ones with
+-- big tables have not. See docs execution-model.md, "Script size and memory".
+local COMPILE_WARN = 6000
 
 local function read(path)
     local f = io.open(path, "r")
@@ -101,7 +107,9 @@ local function build(name)
     f:close()
 
     local size = upload_size(out)
-    local flag = size > LIMIT and "  OVER LIMIT" or ""
+    local flag = size > LIMIT and "  OVER LIMIT"
+        or size > COMPILE_WARN and "  (large: check compile memory in the App console)"
+        or ""
     print(string.format("%-24s %5d bytes (limit ~%d)%s", path, size, LIMIT, flag))
     return size <= LIMIT
 end

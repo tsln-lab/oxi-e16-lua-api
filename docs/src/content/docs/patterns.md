@@ -69,12 +69,12 @@ real values; put them in a `vals` array and the assumption disappears.
 
 ## Two parameters on one encoder
 
-:::danger[Hold-and-turn is not available]
-An earlier version of this page built this on `enc.is_held`. **The 1.2.0 guide documents
-`is_held` as reserved and always `false`** ([Callbacks](/oxi-e16-lua-api/callbacks/)), so a
-branch on it silently takes the unheld path forever. There is also no release event, so the
-button's held state cannot be reconstructed from `onEncoderPress` alone. Use press-to-latch
-instead.
+:::caution[`is_held` still does not work. Track the hold yourself]
+**`enc.is_held` is reserved and always `false`**, still, in 1.3.0
+([Callbacks](/oxi-e16-lua-api/callbacks/)). But 1.3.0 added **`onEncoderRelease`**, so the
+held state *can* now be reconstructed from press and release. Whether turns still reach
+the script while the push is held is unverified ([open question 13](/oxi-e16-lua-api/open-questions/)).
+Until it is, press-to-latch below is the safe choice, and hold-to-shift is the experiment.
 :::
 
 ### Without a script — Swap Destination
@@ -139,15 +139,67 @@ see [slots](/oxi-e16-lua-api/api/slots/) for a version that reverts on a timer.
 **Not verified on hardware.** The API supports every call used here, but the latch has not
 been run on a device.
 
+Because ID-based LED state is remembered per ID (1.3.0), the coloured ring stays correct
+across page changes without any `onPageChange` code.
+
+### With a script — hold to shift (1.3.0, unverified)
+
+The same two parameters, but the second is live **only while the knob is held**. A quick
+click can still do something of its own, told apart by `held_ms`:
+
+```lua
+--@assign id=1 abbr="CUT" name="Cutoff / Reso" l=0 h=127 dis=0 manual=true
+--@assign id=2 abbr="CUT" name="Shift"         p=true
+
+local CC    = { cutoff = 74, reso = 71 }
+local val   = { cutoff = 64, reso = 64 }
+local held  = false
+local moved = false        -- turned during this hold?
+
+local function live() return held and "reso" or "cutoff" end
+
+local function paint()
+    leds.update(1, val[live()] * 16383 // 127, held and 60 or 0)
+end
+
+function controller.onEncoderPress(enc)
+    if enc.id ~= 2 then return end
+    held, moved = true, false
+    paint()
+end
+
+function controller.onEncoderRelease(enc)
+    if enc.id ~= 2 then return end
+    held = false
+    paint()
+    if not moved and enc.held_ms < 300 then
+        -- a plain click: free for something else
+    end
+end
+
+function controller.onEncoderTurn(enc)
+    if enc.id ~= 1 or enc.increment == 0 then return end
+    local p = live()
+    local v = val[p] + enc.increment
+    if v < 0 then v = 0 elseif v > 127 then v = 127 end
+    val[p], moved = v, moved or held
+    midi.sendCC(0, 0, CC[p], v)
+    paint()
+end
+```
+
+This works only if the firmware keeps delivering `onEncoderTurn` while the push is down
+and does not claim the gesture as push-turn. That is [open question 13](/oxi-e16-lua-api/open-questions/).
+
 ## LFOs and self-modulating controls
 
-**New in API 1.2.0, and not verified on hardware.** Impossible before
+**Since API 1.2.0, and not verified on hardware.** Impossible before
 [`system.update()`](/oxi-e16-lua-api/api/system/) existed — every other callback needs the
 user to do something, so nothing could keep moving on its own.
 
 Two facts make a control able to drive itself without a feedback loop:
 
-- `system.update()` fires on a timer, 20–1000 ms.
+- `system.update()` fires on a timer, 5–1000 ms (20–1000 before 1.3.0).
 - **`controller.set` is a direct setter, not a simulated turn — it does not raise
   `onEncoderTurn`.** Writing a control's own value from the tick therefore cannot recurse.
 
@@ -204,21 +256,28 @@ OXI's own second showcase script does the ring half of this: encoder 5 sweeps co
 from `system.update()` while turning it changes the sweep rate. Driving MIDI from the same
 tick is a straight extension of it.
 
-### Five limits
+### Limits
 
-1. **50 Hz ceiling.** `setUpdateRate` floors at 20 ms. Past roughly 2–3 Hz the output is an
-   audible staircase — 10 steps per cycle at 5 Hz. Fine for filter sweeps and slow
-   movement, useless for anything approaching audio rate.
-2. **No tempo sync.** There is no MIDI-input callback except `onSysex`, so incoming clock
-   (`0xF8`) is invisible to the script and cannot be counted. LFOs free-run only.
+1. **The tick is nominally 200 Hz at most** (5 ms, since 1.3.0; it was 50 Hz). But the
+   tick runs in the main loop, and **MIDI and the UI wait while it runs**, so a fast tick
+   with real work in it costs responsiveness. At 20 ms, anything past roughly 2–3 Hz is an
+   audible staircase. 5 ms buys four times the resolution, if the handler stays tiny.
+2. **Tempo sync is now possible.** Drive the phase from
+   [`clock.onPulse`](/oxi-e16-lua-api/api/clock/) instead of the tick (1.3.0). At
+   resolution `96` that is 24 updates per quarter note, which is coarse for audible
+   modulation but exact for stepped or sample-and-hold LFOs. For smooth synced movement,
+   keep the tick for output and use `clock.getPosition(96)` / `clock.getBpm()` to set its
+   phase.
 3. **DIN MIDI carries about 1040 three-byte messages per second.** At 50 Hz that is roughly
-   20 LFOs to saturation; four or five is comfortable, sixteen will jitter note timing.
-   `output = 0` sends to every port and doubles the traffic.
-4. **Nothing reads a control's value back.** To modulate around whatever the user dialled
-   in, shadow it from `onEncoderTurn` — which since 1.2.0 fires for ordinary non-script
-   controls too, so an unmodified CC knob can be tracked.
-5. **One error inside the tick disables it permanently**, silently, for the rest of the
-   session ([system](/oxi-e16-lua-api/api/system/)).
+   20 LFOs to saturation. Four or five is comfortable, and sixteen will jitter note timing.
+   `output = 0` sends to every port and multiplies the traffic. Use a specific output
+   ([midi](/oxi-e16-lua-api/api/midi/#the-output-argument)).
+4. **Reading a control back works for Script controls only.**
+   [`controller.get(id, "v")`](/oxi-e16-lua-api/api/controller/) returns a Script
+   destination's stored value (1.3.0). An ordinary CC knob still has to be shadowed from
+   `onEncoderTurn`, which fires for it with `enc.id == 255`.
+5. **An error inside the tick disables it** until the script reloads or
+   `system.setUpdateRate` is called again ([system](/oxi-e16-lua-api/api/system/)).
 
 ### The unresolved part
 

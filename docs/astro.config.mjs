@@ -38,6 +38,8 @@ export default defineConfig({
 						{ label: 'var', slug: 'api/var' },
 						{ label: 'page', slug: 'api/page' },
 						{ label: 'system', slug: 'api/system' },
+						{ label: 'clock', slug: 'api/clock' },
+						{ label: 'store', slug: 'api/store' },
 					],
 				},
 				{
@@ -48,6 +50,7 @@ export default defineConfig({
 						{ label: 'Device context', slug: 'device-context' },
 						{ label: 'Example: TX81Z editor', slug: 'example-tx81z' },
 						{ label: 'Ableton Live', slug: 'ableton-live' },
+						{ label: 'OXI App files and upload', slug: 'oxi-app' },
 						{ label: 'Open questions', slug: 'open-questions' },
 					],
 				},

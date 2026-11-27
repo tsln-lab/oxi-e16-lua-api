@@ -6,20 +6,26 @@ uploaded via the OXI App, and are constrained by tight memory limits.
 ## Before writing or reviewing any E16 Lua code
 
 Read the API reference in [`docs/src/content/docs/`](docs/src/content/docs/) — the full
-firmware API (seven globals: `controller`, `page`, `midi`, `leds`, `slots`, `var`,
-`system`), transcribed from OXI's *Lua Scripting API Guide v1.2.0* and corrected against
-hardware. These Markdown files are the authoritative source for this project; do not guess
-at API surface.
+firmware API (nine globals: `controller`, `page`, `midi`, `leds`, `slots`, `var`,
+`system`, `clock`, `store`), transcribed from OXI's *Lua Scripting API Guide v1.3.0* and
+corrected against hardware. These Markdown files are the authoritative source for this
+project; do not guess at API surface.
 
-The upstream PDF lives at
-`/home/mateo/Projects/manuals/sources/LUA_SCRIPTING_API_GUIDE V 1.2.0.pdf`, converted to
-Markdown alongside it in `output/`. It supersedes section 6 of the user manual, which is
-still the source for non-API device behaviour.
+The upstream Lua guide lives at
+`/home/mateo/Projects/manuals/output/OXI_E16_Lua_API_Guide.md` (v1.3.0, Markdown only; the
+superseded 1.2.0 PDF and its conversion are kept alongside). It supersedes section 6 of
+the user manual, which is still the source for non-API device behaviour.
 
 Start with `gotchas.md` — it lists the traps that cause silent bugs. Then the page for
 whatever you are touching: `assignments.md`, `callbacks.md`, or `api/<global>.md`.
 `open-questions.md` records what is still unverified; do not present anything there as
 settled.
+
+Some pages cite **third-party findings** (Charles Vestal's field notes, firmware 1.2.0,
+from [charlesvestal/oxi-e16-lua](https://github.com/charlesvestal/oxi-e16-lua)). They
+are tagged *Vestal, hardware / firmware / model* or *OXI example*. Keep that tagging when
+adding more, and never fold them into our own hardware findings. A local clone may be at
+`/home/mateo/Projects/oxi-e16-lua`.
 
 ## Layout
 
@@ -98,7 +104,7 @@ Includes are emitted before the including file's body, so their locals are in sc
 Library files must not declare assignments and cannot include each other.
 
 A shared helper costs bytes in **every** script that inlines it, so keep `lib/` lean —
-the budget is 8000 bytes of uploaded size per built script.
+the budget is 8192 bytes of uploaded size per built script.
 
 Anything a `lib/` file exposes to source files needs adding to `diagnostics.globals` in
 `.luarc.json`, or the language server flags it as undefined in `src/`.
@@ -115,9 +121,14 @@ cd docs && npm run build                 # render to docs/dist/
 Use the `mise exec --` form: `mise.toml` pins Lua for this directory, but a bare `luac`
 is not on PATH in a non-interactive shell.
 
-There is no way to run device scripts locally — the firmware globals do not exist
-off-device, and nothing simulates the encoders. Syntax check plus the language server are
-the only automated verification available.
+This project has no way to run device scripts locally: the firmware globals do not exist
+off-device. Syntax check plus the language server are the only automated verification it
+uses. (A third-party desktop mock of API 1.3.0 exists, `test/e16mock.lua` in Vestal's
+repo, but it is not adopted here. See `docs/src/content/docs/oxi-app.md`.)
+
+Byte size is not the only load limit. Scripts compile on the device, and a large compile
+peak fails with `compile: not enough memory` well under 8192 bytes. `build.lua` flags
+scripts over 6000 bytes for this.
 
 Everything else has to be confirmed on hardware. When a question can only be answered that
 way, write a probe in `tests/`, tell the user exactly what to look at, and record the
