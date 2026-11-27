@@ -11,6 +11,9 @@ firmware API (nine globals: `controller`, `page`, `midi`, `leds`, `slots`, `var`
 corrected against hardware. These Markdown files are the authoritative source for this
 project; do not guess at API surface.
 
+OXI's *E16 Remote Guide* (Remote Mode: the host drives the display and rings over SysEx,
+no Lua) is at `/home/mateo/Projects/manuals/sources/E16 REMOTE GUIDE.docx.md`.
+
 The upstream Lua guide lives at
 `/home/mateo/Projects/manuals/output/OXI_E16_Lua_API_Guide.md` (v1.3.0, Markdown only; the
 superseded 1.2.0 PDF and its conversion are kept alongside). It supersedes section 6 of
@@ -38,7 +41,9 @@ adding more, and never fold them into our own hardware findings. A local clone m
 | `build.lua` | Inlines includes and hoists assignments, `src/` → `scripts/` |
 | `scripts/*.lua` | **Generated. Do not edit.** Upload these to the device |
 | `tests/*.lua` | Hardware probes that answer entries in `open-questions.md` |
-| `ableton/OXI_E16/` | Ableton Live Remote Script (Python) — the other half of `src/live-device.lua` |
+| `ableton/OXI_E16/` | Ableton Live Remote Script (Python) — the other half of `src/live-device.lua`; also holds `remote_protocol.py` / `remote_surface.py` for Remote Mode |
+| `ableton/OXI_E16_Remote/` | Live entry point for the Remote Mode version (no Lua); imports from `OXI_E16` |
+| `ableton/tests/` | Off-line tests: Remote Mode protocol vs the guide, surface vs a fake Live |
 | `types/e16.lua` | `---@meta` LuaLS stubs of the API, for editor completion |
 | `.luarc.json` | Points the language server at `types/`, declares the firmware globals |
 | `mise.toml` | Pins Lua for the local syntax checker (not the device runtime) |
@@ -114,6 +119,7 @@ Anything a `lib/` file exposes to source files needs adding to `diagnostics.glob
 ```bash
 mise exec -- lua build.lua                # src/ -> scripts/, reports size vs the limit
 mise exec -- luac -p scripts/nts-1.lua    # syntax check the built output
+python3 -m unittest discover -s ableton/tests   # Remote Mode protocol + surface
 cd docs && npm run dev                   # preview the docs site
 cd docs && npm run build                 # render to docs/dist/
 ```

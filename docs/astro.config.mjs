@@ -50,6 +50,7 @@ export default defineConfig({
 						{ label: 'Device context', slug: 'device-context' },
 						{ label: 'Example: TX81Z editor', slug: 'example-tx81z' },
 						{ label: 'Ableton Live', slug: 'ableton-live' },
+						{ label: 'Ableton Live (Remote Mode)', slug: 'ableton-remote' },
 						{ label: 'OXI App files and upload', slug: 'oxi-app' },
 						{ label: 'Open questions', slug: 'open-questions' },
 					],

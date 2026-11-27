@@ -4,13 +4,14 @@ Live watches whichever device is selected, abbreviates each parameter name to th
 characters the E16 screen allows, and pushes name + value to the controller over SysEx.
 Turning an encoder sets the parameter back in Live.
 
-SysEx in both directions is deliberate. `controller.onSysex` is the only inbound callback
-the E16 firmware offers a script -- incoming CC and notes never reach Lua -- so parameter
-data can only arrive that way. It also keeps this side simple: Live forwards SysEx to a
-control surface unconditionally, whereas each CC would have to be registered with
-`forward_midi_cc` in `build_midi_map` before `receive_midi` ever saw it.
+SysEx in both directions is deliberate. Names are text, and SysEx is the only inbound
+path to a Lua script that carries text (1.3.0 added Note/CC input, but only 7-bit). It
+also keeps this side simple: Live forwards SysEx to a control surface unconditionally,
+whereas each CC would have to be registered with `forward_midi_cc` in `build_midi_map`
+before `receive_midi` ever saw it.
 
-Pairs with `scripts/live-device.lua`. Protocol reference:
+Pairs with `scripts/live-device.lua`. `remote_surface.py` reuses everything here except
+the transport, for OXI's Remote Mode, which needs no Lua script at all. Protocol reference:
 https://tsln-lab.github.io/oxi-e16-lua-api/ableton-live/
 """
 
@@ -81,8 +82,11 @@ SENDS = ROWS - 2
 SLOTS = STRIPS * ROWS  # encoders on an E16
 
 # What one encoder is bound to. `quantized` is resolved once at bind time because it needs
-# the owning device, which the slot table does not otherwise keep.
-Slot = namedtuple("Slot", "parameter label color quantized step")
+# the owning device, which the slot table does not otherwise keep. `color` is the Lua
+# side's 0-100 ring colour; `rgb` is the owning track's raw 0xRRGGBB, for Remote Mode,
+# which takes real RGB. `rgb` defaults to None so older call sites stay valid.
+Slot = namedtuple("Slot", "parameter label color quantized step rgb")
+Slot.__new__.__defaults__ = (None,)
 
 
 def step_for(parameter, quantized):
@@ -309,6 +313,14 @@ def e16_color(rgb):
     return int(round(anchor * spacing)) % 100
 
 
+def track_rgb(track):
+    """A track's raw 0xRRGGBB colour, or None."""
+    try:
+        return int(track.color)
+    except (RuntimeError, AttributeError, TypeError, ValueError):
+        return None
+
+
 def track_color(track):
     if not TRACK_COLORS:
         return NO_COLOR
@@ -380,10 +392,13 @@ class OxiE16(ControlSurface):
                 pass
         self._release(self._bound)
         self._release(self._song_bound)
+        self._announce_disconnect()
+        ControlSurface.disconnect(self)
+
+    def _announce_disconnect(self):
         # Tell the E16 the link is down, so it shows "No Live" rather than a stale
         # device's parameters that no longer control anything.
         self._send(CMD_CLEAR, [])
-        ControlSurface.disconnect(self)
 
     def refresh_state(self):
         inherited = getattr(ControlSurface, "refresh_state", None)
@@ -632,6 +647,7 @@ class OxiE16(ControlSurface):
         # The parameter list itself can change under a device — a rack gaining macros, a
         # Simpler becoming a Sampler. Live's own components watch this and nothing finer.
         self._listen(device, "parameters", self._schedule_rebind)
+        rgb = track_rgb(track)
         params = ordered_parameters(device)
         self._banks = max(1, (len(params) + SLOTS - 1) // SLOTS)
         self._bank = max(0, min(self._banks - 1, self._bank))
@@ -648,7 +664,7 @@ class OxiE16(ControlSurface):
             self._listen(param, "name", self._on_appearance_changed)
             quantized = is_quantized(param, device)
             slots[slot] = Slot(param, abbreviate(param.name), NO_COLOR, quantized,
-                               step_for(param, quantized))
+                               step_for(param, quantized), rgb)
         try:
             title = _ascii(device.name, TITLE_CHARS) or NO_DEVICE_TITLE
             if self._banks > 1:
@@ -683,6 +699,7 @@ class OxiE16(ControlSurface):
             self._listen(track, "name", self._on_appearance_changed)
             self._listen(track, "color", self._on_appearance_changed)
             color = track_color(track)
+            rgb = track_rgb(track)
 
             # Top-down: the sends in A-to-B order, then pan, then the fader at the
             # bottom. Reorder these lines to move a control; nothing else depends on it.
@@ -699,7 +716,7 @@ class OxiE16(ControlSurface):
                     param, label = entry
                     quantized = is_quantized(param, None)
                     entry = Slot(param, label, color, quantized,
-                                 step_for(param, quantized))
+                                 step_for(param, quantized), rgb)
                 slots[row * STRIPS + column] = entry
 
         return slots, "Mix %d-%d" % (first + 1, first + len(visible))

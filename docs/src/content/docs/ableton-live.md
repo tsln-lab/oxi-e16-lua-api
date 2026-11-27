@@ -3,6 +3,13 @@ title: "Ableton Live"
 description: "Driving the selected device's parameters from the E16, over a SysEx link to a Live Remote Script."
 ---
 
+:::note[There is also a Remote Mode version]
+[Ableton Live (Remote Mode)](/oxi-e16-lua-api/ableton-remote/) drives the E16 with no Lua
+script, through OXI's Remote Mode. It shares this page's device and mixer logic and adds
+RGB rings, bipolar rings, and values in the title. It passed its first run on hardware on
+2026-11-26.
+:::
+
 Two halves of one integration:
 
 | Part | Path | Runs on |
