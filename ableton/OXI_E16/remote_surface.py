@@ -15,6 +15,8 @@ Because the E16 has no pages of its own in Remote Mode, the modes are driven fro
 
     tap Shift                 device page <-> mixer
     Shift + press enc 13/16   previous / next bank (device parameters, or four tracks)
+    Shift + press enc 1/4     previous / next track (device page)
+    Shift + press enc 5/8     previous / next device on the track (device page)
     Shift + turn              fine adjustment, 1/8 step, for continuous parameters
     double-press an encoder   reset that parameter to its default
 
@@ -62,6 +64,10 @@ FINE_DIVISOR = 8            # Shift + turn moves a continuous parameter 1/8 as f
 MIXER_SPEED = 2             # mixer turns move continuous parameters this much faster
 BANK_PREV_ENCODER = 12      # 0-based: encoder 13, bottom-left
 BANK_NEXT_ENCODER = 15      # encoder 16, bottom-right
+TRACK_PREV_ENCODER = 0      # encoder 1, top-left
+TRACK_NEXT_ENCODER = 3      # encoder 4, top-right
+DEVICE_PREV_ENCODER = 4     # encoder 5
+DEVICE_NEXT_ENCODER = 7     # encoder 8
 RING_OFF = (0, 0, 0)
 # A rectangle update with no ACK by then is treated as lost, and its region redrawn.
 RECT_TIMEOUT_TICKS = 5
@@ -409,15 +415,16 @@ class OxiE16Remote(OxiE16):
             name = entry.name or entry.label
             rd.draw_banner(canvas, rd.banner_row(shown), name, value_text(param))
         elif self._shift or self._ticks < self._title_until:
-            hint = ""
-            if self._shift:
-                hint = "13 < bank > 16" if self._page == DEVICE_PAGE else "13 < tracks > 16"
-            rd.draw_banner(canvas, 0, self._title, hint)
+            # The device page names its track: Shift + 1/4 changes it, and a device
+            # name alone does not say which track it is on.
+            second = self._track_name() if self._page == DEVICE_PAGE else ""
+            rd.draw_banner(canvas, 0, self._title, second)
 
     def _flush_pixels(self):
-        if self._title != self._last_title:
-            # A new device, bank or mixer page: say which, for a moment.
-            self._last_title = self._title
+        heading = (self._title, self._track_name() if self._page == DEVICE_PAGE else "")
+        if heading != self._last_title:
+            # A new track, device, bank or mixer page: say which, for a moment.
+            self._last_title = heading
             self._title_until = self._ticks + VALUE_SHOW_TICKS
         if self._frame_pending:
             self._frame_pending = False
@@ -521,6 +528,12 @@ class OxiE16Remote(OxiE16):
                 self._step(-1)
             elif note == BANK_NEXT_ENCODER:
                 self._step(1)
+            elif self._page == DEVICE_PAGE and note in (TRACK_PREV_ENCODER,
+                                                        TRACK_NEXT_ENCODER):
+                self._select_track(-1 if note == TRACK_PREV_ENCODER else 1)
+            elif self._page == DEVICE_PAGE and note in (DEVICE_PREV_ENCODER,
+                                                        DEVICE_NEXT_ENCODER):
+                self._select_device(-1 if note == DEVICE_PREV_ENCODER else 1)
             self._trace("bank", "page %d bank %d" % (self._page, self._bank), 1000)
             return
         now = time.time()
@@ -551,6 +564,65 @@ class OxiE16Remote(OxiE16):
         page = max(FIRST_MIXER_PAGE, min(self._last_mixer_page(), self._page + delta))
         self._mixer_page = page
         self._set_page(page)
+
+    @staticmethod
+    def _index_of(items, item):
+        """Position by ==, never `is`: Live hands out a fresh wrapper on every read."""
+        for index, candidate in enumerate(items):
+            if candidate == item:
+                return index
+        return None
+
+    def _navigable_tracks(self):
+        """Tracks in the order Live's track selection steps through them: the visible
+        ones (folded group members are skipped), then the returns, then the master."""
+        song = self._song()
+        tracks = list(getattr(song, "visible_tracks", None) or song.tracks)
+        tracks += list(getattr(song, "return_tracks", ()))
+        master = getattr(song, "master_track", None)
+        if master is not None:
+            tracks.append(master)
+        return tracks
+
+    def _select_track(self, delta):
+        """Select the previous or next track. The selection listener rebinds the page."""
+        try:
+            song = self._song()
+            tracks = self._navigable_tracks()
+            current = self._index_of(tracks, song.view.selected_track)
+            if not tracks:
+                return
+            target = 0 if current is None else max(0, min(len(tracks) - 1, current + delta))
+            if target != current:
+                song.view.selected_track = tracks[target]
+        except (RuntimeError, AttributeError, TypeError) as err:
+            self._log("cannot change track: %s" % (err,))
+
+    def _select_device(self, delta):
+        """Select the previous or next device on the selected track's top level.
+
+        Devices inside racks are not visited: stepping into chains is a separate gesture
+        Live itself gives its own controls for.
+        """
+        try:
+            song = self._song()
+            track = song.view.selected_track
+            devices = list(track.devices)
+            if not devices:
+                return
+            current = self._index_of(devices, track.view.selected_device)
+            target = 0 if current is None else max(0, min(len(devices) - 1,
+                                                          current + delta))
+            if target != current:
+                song.view.select_device(devices[target])
+        except (RuntimeError, AttributeError, TypeError) as err:
+            self._log("cannot change device: %s" % (err,))
+
+    def _track_name(self):
+        try:
+            return _ascii(self._song().view.selected_track.name, 64)
+        except (RuntimeError, AttributeError):
+            return ""
 
     def _last_mixer_page(self):
         try:

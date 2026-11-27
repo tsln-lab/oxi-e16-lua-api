@@ -33,6 +33,8 @@ and exit on quit. Off-line tests: `ableton/tests/`.
 | **Double-press** an encoder | Reset that parameter to its default |
 | **Tap Shift** | Toggle device page ↔ mixer |
 | **Shift + press encoder 13 / 16** | Previous / next bank: device parameters, or four tracks |
+| **Shift + press encoder 1 / 4** | Previous / next track (device page). Steps through visible tracks, then returns, then the master, as Live's own selection does |
+| **Shift + press encoder 5 / 8** | Previous / next device on the track (device page). Top level only: devices inside racks are not visited |
 
 The mixer layout and the device page are the same as the
 [Lua version's](/oxi-e16-lua-api/ableton-live/#two-modes-on-e16-pages), because the code
@@ -185,7 +187,7 @@ runs on hardware but needs more work, so `OXI_E16_Remote` remains the stable ent
   5x7 font (`font6x8.py`, BSD). Each cell holds the parameter's name, up to 5 characters
   and centred. A turned encoder's cell is inverted, and a banner across the farthest row
   shows its full name and value. Holding Shift, or a new device, bank or mixer page,
-  shows a banner with the title.
+  shows a banner with the title, and on the device page the track's name.
 - **Values under the names** are available with `cell_values = True` on
   `OxiE16RemotePixels`. `compact_value` fits them to 5 characters, keeping two
   significant digits and dropping the unit first (`2.50k`, `-12dB`). Off by default: a

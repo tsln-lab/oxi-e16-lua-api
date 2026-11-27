@@ -82,11 +82,20 @@ def make_song(params, tracks=4):
         mixer = Obj(volume=Param("Volume", 0, 1, 0.85), panning=Param("Pan", -1, 1, 0),
                     sends=[Param("Send A", 0, 1, 0), Param("Send B", 0, 1, 0)])
         track = Obj(name="Track %d" % (n + 1), color=0xFF0000, mixer_device=mixer,
-                    view=Obj(selected_device=device))
+                    view=Obj(selected_device=device),
+                    devices=[device, Obj(name="Delay %d" % (n + 1), class_name="X",
+                                         parameters=[])])
         track_list.append(track)
+    returns = [Obj(name="A Reverb", view=Obj(selected_device=None), devices=[]),
+               Obj(name="B Delay", view=Obj(selected_device=None), devices=[])]
+    master = Obj(name="Master", view=Obj(selected_device=None), devices=[])
     view = Obj(selected_track=track_list[0])
-    returns = [Obj(name="A Reverb"), Obj(name="B Delay")]
-    return Obj(view=view, tracks=track_list, return_tracks=returns), device
+
+    def select_device(target):
+        view.selected_track.view.selected_device = target
+    view.select_device = select_device
+    return Obj(view=view, tracks=track_list, visible_tracks=list(track_list),
+               return_tracks=returns, master_track=master), device
 
 
 class FakeCInstance(object):
@@ -328,6 +337,45 @@ class Surface(unittest.TestCase):
         self.tick()
         self.assertTrue(self.labels_raw().startswith(b"Filter 2/2"))
 
+    def shift_press(self, encoder):
+        self.s.receive_midi((0x90, 16, 127))
+        self.s.receive_midi((0x90, encoder - 1, 127))
+        self.s.receive_midi((0x80, encoder - 1, 0))
+        self.s.receive_midi((0x80, 16, 0))
+
+    def test_shift_4_and_1_step_tracks(self):
+        self.link()
+        self.shift_press(4)
+        self.assertIs(self.song.view.selected_track, self.song.tracks[1])
+        self.shift_press(1)
+        self.shift_press(1)   # already first: stays
+        self.assertIs(self.song.view.selected_track, self.song.tracks[0])
+        self.assertEqual(self.s._page, rs.DEVICE_PAGE)   # Shift was used: no toggle
+
+    def test_track_steps_reach_returns_and_master(self):
+        self.link()
+        for _ in range(10):
+            self.shift_press(4)
+        self.assertIs(self.song.view.selected_track, self.song.master_track)
+
+    def test_shift_8_and_5_step_devices(self):
+        self.link()
+        track = self.song.tracks[0]
+        self.shift_press(8)
+        self.assertIs(track.view.selected_device, track.devices[1])
+        self.shift_press(8)   # already last: stays
+        self.assertIs(track.view.selected_device, track.devices[1])
+        self.shift_press(5)
+        self.assertIs(track.view.selected_device, track.devices[0])
+
+    def test_track_and_device_steps_only_on_the_device_page(self):
+        self.link()
+        self.s._set_page(rs.FIRST_MIXER_PAGE)
+        self.shift_press(4)
+        self.shift_press(8)
+        self.assertIs(self.song.view.selected_track, self.song.tracks[0])
+        self.assertIs(self.song.tracks[0].view.selected_device, self.device)
+
     def test_mixer_banks_stop_at_last_track(self):
         self.link()
         self.s._set_page(rs.FIRST_MIXER_PAGE)
@@ -454,7 +502,7 @@ class PixelSurface(Surface):
     def test_frame_shows_cells_and_device_banner(self):
         self.link()
         want = self.expected(lambda c: (rd.draw_cell(c, 4, "Para5"),
-                                        rd.draw_banner(c, 0, "Filter 1/2")))
+                                        rd.draw_banner(c, 0, "Filter 1/2", "Track 1")))
         got = self.screen()
         self.assertEqual(self.cell(got, 4), self.cell(want, 4))
         self.assertEqual(self.cell(got, 0), self.cell(want, 0))
@@ -511,7 +559,7 @@ class PixelSurface(Surface):
         self.settle(rs.VALUE_SHOW_TICKS + 2)
         self.s.receive_midi((0x90, 16, 127))
         self.settle(2)
-        want = self.expected(lambda c: rd.draw_banner(c, 0, "Filter 1/2", "13 < bank > 16"))
+        want = self.expected(lambda c: rd.draw_banner(c, 0, "Filter 1/2", "Track 1"))
         self.assertEqual(self.cell(self.screen(), 2), self.cell(want, 2))
 
     def test_cells_are_not_starved_by_a_changing_cell(self):
@@ -549,6 +597,14 @@ class PixelSurface(Surface):
         self.settle(rs.VALUE_SHOW_TICKS + 2)
         want = self.expected(lambda c: rd.draw_cell(c, 4, "Para5", "0.50"))
         self.assertEqual(self.cell(self.screen(), 4), self.cell(want, 4))
+
+    def test_track_change_shows_the_banner(self):
+        self.link()
+        self.settle(rs.VALUE_SHOW_TICKS + 2)
+        self.song.view.selected_track = self.song.tracks[1]   # same device, new track
+        self.settle(2)
+        want = self.expected(lambda c: rd.draw_banner(c, 0, "Filter 1/2", "Track 2"))
+        self.assertEqual(self.cell(self.screen(), 1), self.cell(want, 1))
 
     def test_unchanged_screen_sends_nothing(self):
         self.link()
