@@ -3,10 +3,11 @@ title: "system"
 description: "Periodic script updates — the timer the API previously had no equivalent of."
 ---
 
-**New in API 1.2.0.** The seventh global, and the only source of events that is not a
-user action. Before it existed, a script could only run in response to a turn, a press,
-incoming SysEx, a page change, or a variable edit — so anything that had to keep moving on
-its own, or revert "after a moment", was impossible.
+**New in API 1.2.0.** The free-running timer. Before it existed, a script could only run
+in response to a turn, a press, incoming SysEx, a page change, or a variable edit, so
+anything that had to keep moving on its own, or revert "after a moment", was impossible.
+For anything that should follow **tempo** rather than wall-clock time, use
+[`clock.onPulse`](/oxi-e16-lua-api/api/clock/) instead (1.3.0).
 
 ## `system.setUpdateRate(milliseconds)`
 
@@ -14,7 +15,7 @@ Enables periodic calls to `system.update()`.
 
 | Argument | Effect |
 |---|---|
-| 20–1000 | Interval in milliseconds |
+| 5–1000 | Interval in milliseconds (20–1000 before 1.3.0) |
 | anything else, including `0` | **Disables** periodic updates |
 
 ```lua
@@ -22,7 +23,12 @@ system.setUpdateRate(20)  -- ~50 Hz
 system.setUpdateRate(0)   -- off
 ```
 
-The valid range caps the fastest tick at 50 Hz. Call it from `page.onInit`.
+The shortest interval is **nominally 200 updates per second**. Actual timing depends on
+whatever else the main loop is doing. Call it from `page.onInit`.
+
+**`system.update()` runs in the firmware's main loop. While it runs, MIDI processing and the
+UI wait.** Keep it short, especially at small intervals. A heavy tick at 5 ms costs
+encoder responsiveness and MIDI timing, not just CPU.
 
 ## `system.update()`
 
@@ -35,10 +41,12 @@ function system.update()
 end
 ```
 
-**If `system.update()` raises an error, the firmware disables periodic updates for the
-script.** There is no automatic retry and no message — the animation simply stops. A tick
-handler that indexes a table with a value that can go `nil` will silently kill itself on
-the first bad frame, so keep the body defensive.
+**If `system.update()` raises an error, the firmware disables periodic updates** until the
+script is reloaded **or its update rate is set again** (1.3.0). The error appears in the
+App console if one is open. Otherwise the animation simply stops. A tick handler that
+indexes a table with a value that can go `nil` switches itself off on the first bad frame,
+so keep the body defensive. Calling `system.setUpdateRate` again from some other callback
+(a press, say) revives it.
 
 `system.update()` has no idea which page is showing. Guard it if the work is page-specific:
 

@@ -10,6 +10,8 @@
     "slots",
     "var",
     "system",
+    "clock",
+    "store",
     "stepped_install"
   ],
   "diagnostics.disable": ["lowercase-global", "duplicate-set-field"]

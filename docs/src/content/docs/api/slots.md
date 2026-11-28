@@ -10,6 +10,35 @@ By default each encoder shows the shared 4-character `abbr` from its control con
 
 `index` 1–16. **Max 4 characters displayed** — longer strings are truncated.
 
+## What the screen can show
+
+There is no drawing API. A script reaches the **title** and the **16 slot labels**, laid
+out as a **4×4 grid** (rows are encoders 1–4, 5–8, 9–12, 13–16). In this view no value line
+appears under the labels. *Vestal, hardware.*
+
+- **The font is proportional** (`iiii` is much narrower than `MMMM`), and each label is
+  **centred as a block**, spaces included: `"#   "` puts the `#` at the left of its slot,
+  `"   #"` at the right. `= + / \ _ o` and icon 135 are the same width as `#`; a space is
+  about two-thirds of that. There is no full-width blank, so a label holds its columns only
+  if it is all same-width glyphs or all spaces. *Vestal, hardware.*
+- ASCII 32–126 all draw (`{` looks like `(`). **Codes 128–153 are firmware icons**, each
+  counting as one of the 4 characters, and they work in the title too. **154–255 draw
+  nothing.** Write them as escapes: `"\133"`. *Vestal, hardware.*
+
+| Code | Glyph | Code | Glyph | Code | Glyph |
+|---|---|---|---|---|---|
+| 128 | → | 137 | ⏪ | 146 | (blank, zero width) |
+| 129 | ← | 138 | ⏮ | 147 | small * |
+| 130 | ↑ | 139 | ⏭ | 148 | ' |
+| 131 | ↓ | 140 | ▸ | 149 | " |
+| 132 | ⊘ | 141 | ◂ | 150 | ° |
+| 133 | ▶ play | 142 | lock | 151 | tall ‖ |
+| 134 | ⏸ pause | 143 | open lock | 152 | lock (alt) |
+| 135 | ■ stop | 144 | ┌ | 153 | die |
+| 136 | ⏩ | 145 | ┐ | | |
+
+Rewriting all sixteen labels every 20 ms animates smoothly. *Vestal, hardware.*
+
 ## `slots.reset(index)`
 
 Removes the override, reverting to `control.abbr`.

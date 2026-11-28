@@ -34,9 +34,10 @@ control on the page, or per control destination to override that.
 `USB3` has no TRS or BLE counterpart, so the grid is not square — another reason not to
 treat the numbering as "port A = 1, port B = 2".
 
-In Lua, `output` `0` means all outputs and nothing else is specified. The likely mapping to
-the list above is on [midi](/oxi-e16-lua-api/api/midi/#the-output-argument), marked as the
-hypothesis it is.
+In Lua, the 1.3.0 guide documents `output` as `0` All, `1`–`6` TRS1 through BLE in the
+order above, `253` all except BLE and `254` all except USB. There is no "Off". See
+[midi](/oxi-e16-lua-api/api/midi/#the-output-argument). Lua's **input** ports (for
+`midi.listen`) are numbered separately: `1` TRS/DIN, `2` USB, `3` BLE.
 
 ## Encoder Mode — the device has modes Lua cannot reach
 
