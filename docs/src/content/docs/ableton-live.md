@@ -356,10 +356,13 @@ when the mapped output value changes** ([Callbacks](/oxi-e16-lua-api/callbacks/)
 
   **Two tables exist, and Push's is the better one.** `Push2/custom_bank_definitions.py`
   is what `push2.py` itself wires up, and it is roughly twice the size of the generic
-  defaults. It is tried first; the generic table is the fallback. Whether it imports from
-  a User Library script depends on Live putting its own Remote Scripts folder on
-  `sys.path`, which is undocumented, so the surface logs which one it found once at
-  startup — look for `curated banks:` in Log.txt.
+  defaults. It is tried first; the generic table is the fallback.
+
+  **Confirmed on hardware 2026-11-29: Push's table imports from a User Library script.**
+  Live puts its own Remote Scripts folder on `sys.path`, which nothing documents, so this
+  could only be found by trying it — `curated banks: Push 2 (68 devices)` on Live 12.4.16,
+  macOS. The fallback and the log line stay: another Live version, or a stripped install,
+  may not have it, and the line says which table a given install actually got.
 
   **A page is two of Live's banks.** Live's banks hold eight, which is also what Push
   shows at once, so sixteen encoders carry two: the top two rows one bank, the bottom two
