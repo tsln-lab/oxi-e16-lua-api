@@ -214,15 +214,15 @@ runs on hardware but needs more work, so `OXI_E16_Remote` remains the stable ent
   Each line goes through the same `abbreviate` as the labels layout, so a word too long
   for four characters loses its vowels rather than its tail
   ([the rules](/oxi-e16-lua-api/ableton-live/)): `LFO Amount` is LFO/Amnt, not LFO/Amou.
-- **Values under the names**, `cell_values` on `OxiE16RemotePixels`, **on since the 4x2
-  layout**. `compact_value` fits them to the same 4 characters, keeping two significant
-  digits and dropping the unit first (`2.5k`, `-12`). This was off at 32x16, where a name
-  and a value were two 8-pixel lines with nothing between them and too much to read at
-  once (2026-11-27); at 32x32 the value sits six pixels below the name, which is what the
-  eight-cell layout was for. A two-line name plus a value is three lines and 30 of the 32
-  pixels, so that combination is the one to watch on the device — set `cell_values =
-  False` to go back to names alone. The value of the encoder being turned is in the
-  banner either way.
+- **Names alone in the cells.** Values under the names are available with `cell_values =
+  True` on `OxiE16RemotePixels`, and `compact_value` fits them to the same 4 characters,
+  keeping two significant digits and dropping the unit first (`2.5k`, `-12`). It stays
+  **off**: a name and a value in one cell is too much to read at a glance. Found first at
+  32x16, where the two lines had nothing between them (2026-11-27), and **again at 32x32
+  with six pixels of gap** (2026-11-29) — so the gap was not the problem, and the
+  eight-cell layout does not fix it. The value of the encoder being turned is in the
+  banner, which is where a value is worth reading; a cell only has to say which
+  parameter it is.
 - **Transport.** A full frame (`02`) whenever the whole screen changes, keepalives
   included. Otherwise the script redraws the canvas each tick and sends the cells that
   differ from what the E16 confirmed, as CRC-checked rectangles, one outstanding. The

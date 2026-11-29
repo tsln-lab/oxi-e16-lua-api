@@ -698,11 +698,10 @@ class OxiE16RemotePixels(OxiE16Remote):
     display = "pixels"
     # Each cell shows its parameter's name; with this on, the value goes underneath.
     #
-    # On since the 4x2 layout. It was off at 32x16, where a name and a value were two
-    # 8-pixel lines with nothing between them and too much to read at once (hardware,
-    # 2026-11-27). At 32x32 the value sits six pixels under the name, which is what the
-    # eight-cell layout was for. A two-line name plus a value is three lines and 30 of
-    # the 32 pixels, so that combination is the one to watch on the device; set this
-    # False to go back to names alone. The value of the encoder being turned is in the
-    # banner either way.
-    cell_values = True
+    # Off: a name and a value in one cell is too much to read at a glance. First found at
+    # 32x16, where the two lines had nothing between them (hardware, 2026-11-27), and
+    # again at 32x32 with six pixels of gap and the value under a one- or two-line name
+    # (hardware, 2026-11-29) — so the gap was not the problem and the eight-cell layout
+    # does not fix it. The value of the encoder being turned is in the banner, which is
+    # where a value is worth reading. Set this True for values in every cell.
+    cell_values = False
