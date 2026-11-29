@@ -205,19 +205,24 @@ runs on hardware but needs more work, so `OXI_E16_Remote` remains the stable ent
   reading as cells (hardware, 2026-11-29). Four leaves nine pixels of margin, and a name
   too long for one line gets a second — broken on a word boundary, which is the whole
   reason to have one. Most of Live's parameter names are two words and take a line each:
-  `Filter Freq` reads as Filt/Freq and `Dry/Wet` as Dry/Wet, both clearer than four
+  `Filter Freq` reads as Fltr/Freq and `Dry/Wet` as Dry/Wet, both clearer than four
   characters of a single line. Three or more words put the last on its own line and
-  abbreviate the rest (`LFO Amount` to LFO/Amou). A trailing index stays on one line,
+  abbreviate the rest (`Osc 1 Coarse` to Osc1/Cors). A trailing index stays on one line,
   because `Mac1` beats Macr/1. Lines are centred horizontally and the block vertically,
   so one-line and two-line cells both sit in the middle.
-- **Values under the names** are available with `cell_values = True` on
-  `OxiE16RemotePixels`. `compact_value` fits them to the same 4 characters, keeping two
-  significant digits and dropping the unit first (`2.5k`, `-12`). Still off by default: a
-  name and a value together were too much to read at once (2026-11-27) — but that was at
-  32x16, two lines with nothing between them. At 32x32 the value sits six pixels below
-  the name, which is what the eight-cell layout was for, so this is worth retrying on the
-  device. A two-line name plus a value is three lines and 30 of the 32 pixels, so expect
-  that combination to be tight.
+
+  Each line goes through the same `abbreviate` as the labels layout, so a word too long
+  for four characters loses its vowels rather than its tail
+  ([the rules](/oxi-e16-lua-api/ableton-live/)): `LFO Amount` is LFO/Amnt, not LFO/Amou.
+- **Values under the names**, `cell_values` on `OxiE16RemotePixels`, **on since the 4x2
+  layout**. `compact_value` fits them to the same 4 characters, keeping two significant
+  digits and dropping the unit first (`2.5k`, `-12`). This was off at 32x16, where a name
+  and a value were two 8-pixel lines with nothing between them and too much to read at
+  once (2026-11-27); at 32x32 the value sits six pixels below the name, which is what the
+  eight-cell layout was for. A two-line name plus a value is three lines and 30 of the 32
+  pixels, so that combination is the one to watch on the device — set `cell_values =
+  False` to go back to names alone. The value of the encoder being turned is in the
+  banner either way.
 - **Transport.** A full frame (`02`) whenever the whole screen changes, keepalives
   included. Otherwise the script redraws the canvas each tick and sends the cells that
   differ from what the E16 confirmed, as CRC-checked rectangles, one outstanding. The

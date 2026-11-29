@@ -172,7 +172,18 @@ NAME_OVERRIDES = {
     "Filter Freq": "Freq",
     "Filter Res": "Res",
     "Filter Type": "Type",
+    # Words with too few consonants to survive the squeeze below, or with a spelling
+    # everyone already knows.
+    "Attack": "Attk",
+    "Density": "Dens",
+    "Feedback": "Fdbk",
+    "Frequency": "Freq",
+    "Position": "Pos",
+    "Resonance": "Reso",
+    "Sustain": "Sust",
 }
+
+VOWELS = "aeiouAEIOU"
 
 
 def _ascii(text, limit):
@@ -181,15 +192,44 @@ def _ascii(text, limit):
     return clean.strip()[:limit]
 
 
+def squeeze(word, width):
+    """Shorten one word to `width`, dropping vowels before it resorts to truncation.
+
+    "Amount" -> "Amnt" and "Filter" -> "Fltr" read better than the first four letters,
+    which is the point: a consonant skeleton keeps the end of the word, and the end is
+    what distinguishes "Amount" from "Amp". The leading character always stays, vowel or
+    not, and the rightmost vowel goes first so the opening survives longest ("Release"
+    loses three vowels to reach "Rels"). A word with too few vowels to give up is then
+    truncated as before ("Frequency" -> "Frqncy" -> "Frqn"); where that reads badly, the
+    name belongs in NAME_OVERRIDES.
+
+    Under three characters there is nothing to read into a skeleton, so two characters
+    stay the first two letters and "Filter Freq" stays "FiFr".
+    """
+    if len(word) <= width:
+        return word
+    if width < 3:
+        return word[:width]
+    out = list(word)
+    # Rightmost vowel first, and never the leading character. Deleting from the right
+    # leaves the indices still to visit unchanged.
+    for index in range(len(out) - 1, 0, -1):
+        if len(out) <= width:
+            break
+        if out[index] in VOWELS:
+            del out[index]
+    return "".join(out)[:width]
+
+
 def abbreviate(name, width=LABEL_CHARS):
     """Squeeze a Live parameter name into the four characters the E16 can show.
 
     Live's names are mostly one or two words, so the rules are shaped around those:
-    a single word keeps its first four characters ("Frequency" -> "Freq", "Feedback"
-    -> "Feed"), two words give two characters each ("Filter Freq" -> "FiFr"), a
-    trailing number is always kept ("Macro 1" -> "Mac1"), and anything longer falls
-    back to initials padded from the last word ("Osc 1 Coarse" -> "O1Co"). Add
-    entries to NAME_OVERRIDES where that reads badly.
+    a single word is squeezed to the width ("Frequency" -> "Freq" by override,
+    "Feedback" -> "Fdbk", "Amount" -> "Amnt"), two words give two characters each
+    ("Filter Freq" -> "FiFr"), a trailing number is always kept ("Macro 1" -> "Mac1"),
+    and anything longer falls back to initials padded from the last word ("Osc 1 Coarse"
+    -> "O1Co"). Add entries to NAME_OVERRIDES where that reads badly.
 
     `width` widens the budget for the Remote Mode pixel display, which fits six. The
     same rules scale: two words split the width, and a short first word gives its unused
@@ -203,15 +243,18 @@ def abbreviate(name, width=LABEL_CHARS):
     if not words:
         return BLANK_LABEL
     if len(words) == 1:
-        return words[0][:width]
+        return squeeze(words[0], width)
     if words[-1].isdigit():
+        # The number eats the budget, leaving three characters or fewer for the word —
+        # too few for a skeleton to help, and "Macro 1" reads better as "Mac1" than
+        # "Mcr1".
         num = words[-1][:width]
         return (words[0][: width - len(num)] + num)[:width]
     if len(words) == 2:
         if width == LABEL_CHARS:
-            return (words[0][:2] + words[1][:2])[:width]
+            return (squeeze(words[0], 2) + squeeze(words[1], 2))[:width]
         first = min(len(words[0]), width // 2)
-        return (words[0][:first] + words[1])[:width]
+        return (words[0][:first] + squeeze(words[1], width - first))[:width]
     initials = "".join(w[0] for w in words)[:width]
     # Pad a short set of initials from the tail of the last word: "Osc 1 Coarse"
     # reads better as "O1Co" than "O1C".

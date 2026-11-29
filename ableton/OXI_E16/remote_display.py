@@ -124,8 +124,12 @@ def cell_lines(name):
 
     Four characters is the readable limit per line, so a second line is where the rest
     goes — and breaking on a word boundary is the whole point of having one. Most of
-    Live's names are two words, which take a line each: "Filter Freq" reads as Filt/Freq
+    Live's names are two words, which take a line each: "Filter Freq" reads as Fltr/Freq
     and "Dry/Wet" as Dry/Wet, both better than the four characters a single line allows.
+
+    Each line goes through `abbreviate`, so a word too long for four characters loses
+    vowels rather than its tail ("LFO Amount" is LFO/Amnt, not LFO/Amou) and a name with
+    an override keeps its usual spelling.
 
     An index stays with its name on one line, because "Mac1" beats "Macr" over "1".
     """
@@ -133,13 +137,14 @@ def cell_lines(name):
     if not words:
         return []
     if len(words) == 1:
-        return [words[0][:CELL_CHARS]]
+        return [abbreviate(words[0], CELL_CHARS)]
     if words[-1].isdigit():
         return [abbreviate(name, CELL_CHARS)]
     if len(words) == 2:
-        return [words[0][:CELL_CHARS], words[1][:CELL_CHARS]]
+        return [abbreviate(words[0], CELL_CHARS), abbreviate(words[1], CELL_CHARS)]
     # Three or more: the last word earns its own line, the rest share the first.
-    return [abbreviate(" ".join(words[:-1]), CELL_CHARS), words[-1][:CELL_CHARS]]
+    return [abbreviate(" ".join(words[:-1]), CELL_CHARS),
+            abbreviate(words[-1], CELL_CHARS)]
 
 
 def _centred(canvas, x, width, y, text, ink):

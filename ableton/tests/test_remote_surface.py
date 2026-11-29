@@ -535,7 +535,7 @@ class PixelSurface(Surface):
     def test_frame_shows_cells_and_device_banner(self):
         self.link()
         want = self.expected(lambda c: (
-            rd.draw_cell(c, 4, "Param 5"),
+            rd.draw_cell(c, 4, "Param 5", "0.50"),
             rd.draw_banner(c, 0, "Filter 1/2", "Bank 1 - Track 1")))
         got = self.screen()
         self.assertEqual(self.cell(got, 4), self.cell(want, 4))
@@ -544,11 +544,10 @@ class PixelSurface(Surface):
     def test_device_banner_goes_away(self):
         self.link()
         self.settle(rs.VALUE_SHOW_TICKS + 2)
-        want = self.expected(lambda c: rd.draw_cell(c, 0, "Param 1"))
+        want = self.expected(lambda c: rd.draw_cell(c, 0, "Param 1", "0.50"))
         self.assertEqual(self.cell(self.screen(), 0), self.cell(want, 0))
 
     def test_turn_sends_rects_one_at_a_time(self):
-        self.s.cell_values = True
         self.link()
         self.settle(rs.VALUE_SHOW_TICKS + 2)
         self.c.sent[:] = []
@@ -565,11 +564,11 @@ class PixelSurface(Surface):
         self.s.receive_midi((0xB0, 1, 0x7F))
         self.settle(2)
         got = self.screen()
-        want = self.expected(lambda c: (rd.draw_cell(c, 0, "Param 1", highlighted=True),
-                                        rd.draw_banner(c, 3, "Param 1", "0.50")))
+        want = self.expected(lambda c: (
+            rd.draw_cell(c, 0, "Param 1", "0.50", highlighted=True),
+            rd.draw_banner(c, 1, "Param 1", "0.50")))
         self.assertEqual(self.cell(got, 0), self.cell(want, 0))
-        for cell in (12, 13, 14, 15):
-            self.assertEqual(self.cell(got, cell), self.cell(want, cell))
+        self.assertEqual(self.banner(got, 1), self.banner(want, 1))
 
     def test_bottom_encoder_banners_the_top_row(self):
         self.link()
@@ -610,10 +609,10 @@ class PixelSurface(Surface):
         self.s.receive_midi((0xB0, 1, 0x7F))
         self.settle(rs.VALUE_SHOW_TICKS + 3)
         got = self.screen()
-        want = self.expected(lambda c: rd.draw_cell(c, 0, "Param 1"))
+        want = self.expected(lambda c: rd.draw_cell(c, 0, "Param 1", "0.50"))
         self.assertEqual(self.cell(got, 0), self.cell(want, 0))
         # Encoder 1 banners the far row, so a cell there says whether it went too.
-        want = self.expected(lambda c: rd.draw_cell(c, 4, "Param 5"))
+        want = self.expected(lambda c: rd.draw_cell(c, 4, "Param 5", "0.50"))
         self.assertEqual(self.cell(got, 4), self.cell(want, 4))
 
     def test_shift_shows_device_banner(self):
@@ -629,7 +628,6 @@ class PixelSurface(Surface):
         # A continuous turn on encoder 1, while encoder 2's value also changes once.
         # Encoder 2 must get through even though cell 0 is always different again by the
         # time each ACK arrives.
-        self.s.cell_values = True   # only then does a turned cell change on every step
         self.link()
         self.settle(rs.VALUE_SHOW_TICKS + 2)
         self.params[2].value = 0.9
@@ -644,21 +642,21 @@ class PixelSurface(Surface):
         self.assertIn(rd.region(1), sent)
         self.assertGreaterEqual(sent.count(rd.region(0)), 3)
 
-    def test_cells_show_names_only_by_default(self):
+    def test_cells_show_values_by_default(self):
         self.link()
         self.settle(rs.VALUE_SHOW_TICKS + 2)
-        self.params[5].value = 0.9   # a value change alone redraws nothing
+        want = self.expected(lambda c: rd.draw_cell(c, 4, "Param 5", "0.50"))
+        self.assertEqual(self.cell(self.screen(), 4), self.cell(want, 4))
+
+    def test_names_only_when_asked(self):
+        self.s.cell_values = False
+        self.link()
+        self.settle(rs.VALUE_SHOW_TICKS + 2)
+        self.params[5].value = 0.9   # a value change alone then redraws nothing
         self.c.sent[:] = []
         self.tick(2)
         self.assertEqual(self.sent_with(rp.CMD_RECT), [])
         want = self.expected(lambda c: rd.draw_cell(c, 4, "Param 5"))
-        self.assertEqual(self.cell(self.screen(), 4), self.cell(want, 4))
-
-    def test_cell_values_when_asked(self):
-        self.s.cell_values = True
-        self.link()
-        self.settle(rs.VALUE_SHOW_TICKS + 2)
-        want = self.expected(lambda c: rd.draw_cell(c, 4, "Param 5", "0.50"))
         self.assertEqual(self.cell(self.screen(), 4), self.cell(want, 4))
 
     def test_track_change_shows_the_banner(self):

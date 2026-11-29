@@ -123,6 +123,29 @@ four characters on a letter the row already tells you. Columns with no track are
 Mixer controls are `DeviceParameter`s exactly like device parameters, so reading, writing,
 listening and echo suppression are shared — only the binding and labelling differ.
 
+### Four characters: vowels go first
+
+`abbreviate` has four characters and most of Live's names are longer, so something has to
+give. It drops **vowels before it truncates**, because the end of a word is what
+distinguishes it: `Amount` is `Amnt` rather than `Amou`, `Filter` is `Fltr`, `Reverb` is
+`Rvrb`, `Release` is `Rels`. The leading character always stays, vowel or not, and the
+rightmost vowel goes first so the opening of the word survives longest.
+
+A word with too few vowels to give up is still truncated — `Frequency` loses all three
+and is `Frqncy`, so it ends up `Frqn`. That is what `NAME_OVERRIDES` is for: a handful of
+names (`Frequency`, `Resonance`, `Attack`, `Feedback`, `Sustain`, `Density`, `Position`)
+have a spelling there, and anything that reads badly on the device belongs in the table
+rather than in the rules.
+
+The other rules are unchanged. Two words give two characters each (`LFO Amount` to
+`LFAm`) — at two characters a consonant skeleton is noise, so those stay the first two
+letters. A trailing index is always kept and its word truncated, since three characters
+leave nothing to skeletonise and `Macro 1` reads better as `Mac1` than `Mcr1`. Three or
+more words fall back to initials padded from the last word (`Osc 1 Coarse` to `O1Co`).
+
+The pixel display shares all of this, one line at a time
+([Remote Mode](/oxi-e16-lua-api/ableton-remote/)).
+
 ## Why SysEx, in both directions
 
 Until API 1.3.0 **`controller.onSysex` was the only inbound callback the firmware
