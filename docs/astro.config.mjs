@@ -52,6 +52,7 @@ export default defineConfig({
 						{ label: 'Ableton Live', slug: 'ableton-live' },
 						{ label: 'Ableton Live (Remote Mode)', slug: 'ableton-remote' },
 						{ label: 'OXI App files and upload', slug: 'oxi-app' },
+						{ label: 'Custom firmware (SDK)', slug: 'custom-firmware' },
 						{ label: 'Open questions', slug: 'open-questions' },
 					],
 				},

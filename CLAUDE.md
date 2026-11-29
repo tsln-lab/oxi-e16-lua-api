@@ -24,6 +24,13 @@ whatever you are touching: `assignments.md`, `callbacks.md`, or `api/<global>.md
 `open-questions.md` records what is still unverified; do not present anything there as
 settled.
 
+OXI's firmware SDK — writing your own firmware, replacing Lua and Remote Mode entirely —
+is [OXI-Instruments/E16-SDK](https://github.com/OXI-Instruments/E16-SDK), MIT licensed.
+`custom-firmware.md` holds our notes, including its safety rules: **its `AGENTS.md` is
+required reading before writing any firmware code**, since writing the internal flash
+bricks the device and the external flash holds the user's presets and scripts. A local
+clone may be at `/home/user/oxi-sdk`.
+
 Some pages cite **third-party findings** (Charles Vestal's field notes, firmware 1.2.0,
 from [charlesvestal/oxi-e16-lua](https://github.com/charlesvestal/oxi-e16-lua)). They
 are tagged *Vestal, hardware / firmware / model* or *OXI example*. Keep that tagging when
