@@ -354,6 +354,22 @@ when the mapped output value changes** ([Callbacks](/oxi-e16-lua-api/callbacks/)
   version, and none of Ableton's data is redistributed. Missing on older installs, where
   the fallback is raw order.
 
+  **Two tables exist, and Push's is the better one.** `Push2/custom_bank_definitions.py`
+  is what `push2.py` itself wires up, and it is roughly twice the size of the generic
+  defaults. It is tried first; the generic table is the fallback. Whether it imports from
+  a User Library script depends on Live putting its own Remote Scripts folder on
+  `sys.path`, which is undocumented, so the surface logs which one it found once at
+  startup — look for `curated banks:` in Log.txt.
+
+  **Bank slots are not all parameter names.** Most of Push's are `use(...)` objects
+  (`ParameterSlotDescription`), and they do two things a string cannot: point at a
+  different parameter depending on the device's own state, so one encoder can cover a
+  device whose controls change with its mode; and override the displayed name, so a label
+  reads as Push shows it rather than as the parameter is called. They resolve only once
+  bound to the device — `str()` on an unbound slot raises — which is the same two steps
+  Live takes in `device_parameter_bank.py`. Treating them as strings would have dropped
+  most of Push's table into the leftovers, the same way renamed rack macros were.
+
   Bank entries are matched against `parameter.original_name`, not `name`: **mapping a rack
   macro renames it**, so a mapped `Macro 1` reports something like `Frequency` and would
   miss its own bank entry — pushing every mapped macro out of the curated order and behind

@@ -15,6 +15,7 @@ the transport, for OXI's Remote Mode, which needs no Lua script at all. Protocol
 https://tsln-lab.github.io/oxi-e16-lua-api/ableton-live/
 """
 
+import importlib
 import logging
 import re
 from collections import namedtuple
@@ -25,15 +26,35 @@ try:
 except ImportError:  # pragma: no cover - Live 9 and earlier
     from _Framework.ControlSurface import ControlSurface
 
-# Live ships its own curated parameter banks — the hand-picked eight per device that Push
-# shows instead of raw parameter order. Imported from the running Live rather than copied
-# in: it always matches the installed version, and none of Ableton's data is vendored.
+# Curated parameter banks: the hand-picked eight per device that Push shows instead of raw
+# parameter order. Imported from the running Live rather than copied in, so it matches the
+# installed version and none of Ableton's data is vendored.
+#
+# Two tables exist, and Push's is the better one. `Push2/custom_bank_definitions.py` is
+# what push2.py actually wires up, and it is roughly twice the size of the generic
+# defaults, with option controls and conditional slots the defaults do not carry. Whether
+# it imports from a User Library script depends on Live putting its own Remote Scripts
+# folder on sys.path, which is undocumented — hence the fallback, and BANK_SOURCE, which is
+# logged once at startup so Log.txt says which one was found.
+BANK_DEFINITIONS = {}
+BANK_SOURCE = "none"
+
 try:
-    from ableton.v3.control_surface.default_bank_definitions import BANK_DEFINITIONS
-    from ableton.v3.control_surface import BANK_PARAMETERS_KEY
-except ImportError:  # pragma: no cover - older Live, or a stripped install
-    BANK_DEFINITIONS = {}
-    BANK_PARAMETERS_KEY = "parameters"
+    from ableton.v2.control_surface import BANK_PARAMETERS_KEY
+except ImportError:  # pragma: no cover - no Live at all
+    BANK_PARAMETERS_KEY = "Parameters"
+
+for _module_name, _label in (
+    ("Push2.custom_bank_definitions", "Push 2"),
+    ("ableton.v3.control_surface.default_bank_definitions", "Live defaults"),
+):
+    try:
+        _module = importlib.import_module(_module_name)
+        BANK_DEFINITIONS = _module.BANK_DEFINITIONS
+        BANK_SOURCE = _label
+        break
+    except Exception:  # pragma: no cover - absent, or raised while building its table
+        continue
 
 # Flip to True and restart Live to trace the inbound path in Live's Log.txt. Every message
 # the script receives is logged raw, and every parameter write reports what it did. That
@@ -232,8 +253,58 @@ def bank_name(parameter):
     return None
 
 
+def resolve_slot(slot, device):
+    """A bank slot -> (parameter name to match, display-name transformer or None).
+
+    Bank slots are not all plain strings. Most of Push's are `ParameterSlotDescription`
+    objects, built by `use(...)`, and they do two things a string cannot:
+
+    - **Point somewhere conditionally.** `use("A").if_parameter("B").has_value("C")`
+      resolves to a different parameter depending on the device's own state, which is how
+      one encoder covers a device whose controls change with its mode.
+    - **Override the displayed name**, through `with_name` / `with_name_transformer`, so a
+      label can read differently from the parameter driving it.
+
+    A slot only resolves once bound to a device: `set_parameter_host` computes its content,
+    and `str()` on an unbound slot raises because that content is still `None`. Live takes
+    the same two steps in `device_parameter_bank.py`.
+    """
+    if isinstance(slot, str):
+        return slot or None, None
+    binder = getattr(slot, "set_parameter_host", None)
+    if not callable(binder):
+        # Not a slot description. Anything at all stringifies to its repr, which would
+        # then be matched against parameter names as though it were one.
+        return None, None
+    try:
+        binder(device)
+    except (RuntimeError, AttributeError, TypeError):
+        pass
+    try:
+        name = str(slot)
+    except (RuntimeError, AttributeError, TypeError):
+        return None, None       # unbound, or not a slot description at all
+    if not name:
+        return None, None
+    return name, getattr(slot, "display_name_transformer", None)
+
+
+def display_name(parameter, transformer):
+    """What to show for a parameter, honouring a slot's override."""
+    try:
+        own = parameter.name
+    except (RuntimeError, AttributeError):
+        return ""
+    if transformer is None:
+        return own
+    try:
+        return transformer(own) or own
+    except Exception:
+        return own
+
+
 def ordered_parameters(device):
-    """Device parameters in Live's curated order, best first, then whatever is left.
+    """`(parameter, shown name)` in Live's curated order, then whatever is left.
 
     Raw `device.parameters` order is close to arbitrary for a large device. Live keeps
     hand-picked banks per device class for exactly this reason; where one exists it goes
@@ -246,7 +317,7 @@ def ordered_parameters(device):
 
     banks = BANK_DEFINITIONS.get(getattr(device, "class_name", None))
     if not banks:
-        return params[SKIP_PARAMS:]
+        return [(param, None) for param in params[SKIP_PARAMS:]]
 
     by_name = {}
     for param in params:
@@ -256,16 +327,19 @@ def ordered_parameters(device):
 
     ordered, taken = [], set()
     for bank in banks.values():
-        # A bank pads with empty names where it has fewer than eight, and a parameter can
+        # A bank pads with empty slots where it has fewer than eight, and a parameter can
         # appear in more than one bank, so skip both.
-        for name in bank.get(BANK_PARAMETERS_KEY, ()):
+        for slot in bank.get(BANK_PARAMETERS_KEY, ()):
+            name, transformer = resolve_slot(slot, device)
             param = by_name.get(name) if name else None
             if param is not None and id(param) not in taken:
                 taken.add(id(param))
-                ordered.append(param)
+                shown = (display_name(param, transformer)
+                         if transformer is not None else None)
+                ordered.append((param, shown))
     for param in params[SKIP_PARAMS:]:
         if id(param) not in taken:
-            ordered.append(param)
+            ordered.append((param, None))
     return ordered
 
 
@@ -377,6 +451,10 @@ class OxiE16(ControlSurface):
         self._pending_full = False
         self._rebind_pending = False
         self._own_midi_dispatch = True
+        # One line, not gated on DEBUG: whether Push's richer table is reachable from a
+        # User Library script is undocumented, and this is the only way to find out.
+        self._log("curated banks: %s (%d devices)"
+                  % (BANK_SOURCE, len(BANK_DEFINITIONS)))
         self._connect_midi()
         self._connect_song()
         self._rebind()
@@ -662,7 +740,7 @@ class OxiE16(ControlSurface):
         self._banks = max(1, (len(params) + SLOTS - 1) // SLOTS)
         self._bank = max(0, min(self._banks - 1, self._bank))
         window = params[self._bank * SLOTS:(self._bank + 1) * SLOTS]
-        for slot, param in enumerate(window):
+        for slot, (param, shown) in enumerate(window):
             # Device pages leave the rings to the firmware: there is no track colour that
             # belongs to an individual parameter, and not owning them means nothing to
             # reset on the way out.
@@ -673,8 +751,11 @@ class OxiE16(ControlSurface):
             # documented signal, and covers a rename that rebuilds the list.
             self._listen(param, "name", self._on_appearance_changed)
             quantized = is_quantized(param, device)
-            slots[slot] = Slot(param, abbreviate(param.name), NO_COLOR, quantized,
-                               step_for(param, quantized), rgb, _ascii(param.name, 64))
+            # `shown` is the bank slot's own label where it overrides the parameter's, so
+            # the four characters and the Remote banner both read as Push does.
+            shown = shown or param.name
+            slots[slot] = Slot(param, abbreviate(shown), NO_COLOR, quantized,
+                               step_for(param, quantized), rgb, _ascii(shown, 64))
         try:
             title = _ascii(device.name, TITLE_CHARS) or NO_DEVICE_TITLE
             if self._banks > 1:
