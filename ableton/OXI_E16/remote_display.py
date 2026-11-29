@@ -23,6 +23,7 @@ bytes, bit 7 leftmost), and converts to the SSD1306 page layout only for a full 
 import re
 
 from . import font6x8 as font
+from .oxi_e16 import abbreviate
 from .remote_protocol import SCREEN_HEIGHT, SCREEN_WIDTH
 
 ROW_BYTES = SCREEN_WIDTH // 8
@@ -39,14 +40,15 @@ ROWS = 2
 CELL_WIDTH = SCREEN_WIDTH // COLUMNS    # 32
 CELL_HEIGHT = SCREEN_HEIGHT // ROWS     # 32
 LINE = font.HEIGHT                      # 8
-CELL_CHARS = (CELL_WIDTH - 1) // font.ADVANCE   # 5, after a pixel of left margin
+# Four, not the five that fit. Five characters span 29 of the 32 pixels, so neighbouring
+# cells very nearly touch and the grid stops reading as cells (hardware, 2026-11-29). Four
+# leaves nine pixels, and a name too long for one line gets a second.
+CELL_CHARS = 4
+CELL_LINES = 2                          # at most, for a name
 BANNER_CHARS = SCREEN_WIDTH // font.ADVANCE     # 21
 BANNER_HEIGHT = 2 * LINE                # two lines, not a whole 32-pixel cell row
 
-# A name and a value, centred vertically as a pair with a gap between them.
-_GAP = 6
-_NAME_Y = (CELL_HEIGHT - (2 * LINE + _GAP)) // 2
-_VALUE_Y = _NAME_Y + LINE + _GAP
+_GAP = 6                                # between the name and the value
 
 
 def region(cell):
@@ -117,20 +119,56 @@ class Canvas(object):
         return out
 
 
+def cell_lines(name):
+    """A parameter name as one or two lines of at most CELL_CHARS.
+
+    Four characters is the readable limit per line, so a second line is where the rest
+    goes — and breaking on a word boundary is the whole point of having one. Most of
+    Live's names are two words, which take a line each: "Filter Freq" reads as Filt/Freq
+    and "Dry/Wet" as Dry/Wet, both better than the four characters a single line allows.
+
+    An index stays with its name on one line, because "Mac1" beats "Macr" over "1".
+    """
+    words = [w for w in re.split(r"[^A-Za-z0-9]+", name or "") if w]
+    if not words:
+        return []
+    if len(words) == 1:
+        return [words[0][:CELL_CHARS]]
+    if words[-1].isdigit():
+        return [abbreviate(name, CELL_CHARS)]
+    if len(words) == 2:
+        return [words[0][:CELL_CHARS], words[1][:CELL_CHARS]]
+    # Three or more: the last word earns its own line, the rest share the first.
+    return [abbreviate(" ".join(words[:-1]), CELL_CHARS), words[-1][:CELL_CHARS]]
+
+
+def _centred(canvas, x, width, y, text, ink):
+    text = (text or "")[:CELL_CHARS]
+    # The last glyph's trailing blank column does not count towards the width.
+    used = max(0, len(text) * font.ADVANCE - 1)
+    canvas.text(x + (width - used) // 2, y, text, CELL_CHARS, ink)
+
+
 def draw_cell(canvas, cell, name, value=None, highlighted=False):
-    """A cell: the name over the value, or with no value, the name alone and centred."""
+    """A cell: one or two lines of name, optionally a value under them.
+
+    Takes the name unabbreviated — the line breaks need the words.
+    """
     x, y, width, height = region(cell)
     canvas.fill(x, y, width, height, highlighted)
     ink = not highlighted
-    if value is None:
-        name = (name or "")[:CELL_CHARS]
-        # The last glyph's trailing blank column does not count towards the width.
-        used = max(0, len(name) * font.ADVANCE - 1)
-        canvas.text(x + (width - used) // 2, y + (height - LINE) // 2, name, CELL_CHARS,
-                    ink)
+    lines = cell_lines(name)[:CELL_LINES]
+    if not lines and value is None:
         return
-    canvas.text(x + 1, y + _NAME_Y, name, CELL_CHARS, ink)
-    canvas.text(x + 1, y + _VALUE_Y, value, CELL_CHARS, ink)
+
+    rows = len(lines) + (1 if value is not None else 0)
+    block = rows * LINE + (_GAP if value is not None and lines else 0)
+    top = y + max(0, (height - block) // 2)
+    for index, line in enumerate(lines):
+        _centred(canvas, x, width, top + index * LINE, line, ink)
+    if value is not None:
+        _centred(canvas, x, width,
+                 top + len(lines) * LINE + (_GAP if lines else 0), value, ink)
 
 
 def draw_banner(canvas, row, first, second=""):

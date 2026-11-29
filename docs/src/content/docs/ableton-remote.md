@@ -185,8 +185,9 @@ runs on hardware but needs more work, so `OXI_E16_Remote` remains the stable ent
 
 - **Layout** (`remote_display.py`): a **4 x 2 grid of 32 x 32 cells** in Adafruit's
   classic 5x7 font (`font6x8.py`, BSD) — four across, so a cell sits under its encoder
-  column. Each cell holds the parameter's name, up to 5 characters. A turned encoder's
-  cell is inverted, and a banner across the farthest row shows its full name and value.
+  column. Each cell holds the parameter's name as one or two lines of **4 characters**.
+  A turned encoder's cell is inverted, and a banner across the farthest row shows its
+  full name and value.
   Holding Shift, or a new device, bank or mixer page, shows a banner with the title, and
   on the device page the bank and the track.
 - **Eight cells for sixteen encoders.** The screen shows one half — the top two encoder
@@ -199,13 +200,24 @@ runs on hardware but needs more work, so `OXI_E16_Remote` remains the stable ent
   Eight cells is **twice** the area of sixteen, not four times — 32x32 against 32x16 — so
   it buys lines rather than bigger glyphs: four 8-pixel lines instead of two. A doubled
   font needs a cell 64 wide, which is four cells, not eight.
+- **Four characters per line, over two lines** (`cell_lines`). Five characters span 29 of
+  the cell's 32 pixels, so neighbouring cells very nearly touch and the grid stops
+  reading as cells (hardware, 2026-11-29). Four leaves nine pixels of margin, and a name
+  too long for one line gets a second — broken on a word boundary, which is the whole
+  reason to have one. Most of Live's parameter names are two words and take a line each:
+  `Filter Freq` reads as Filt/Freq and `Dry/Wet` as Dry/Wet, both clearer than four
+  characters of a single line. Three or more words put the last on its own line and
+  abbreviate the rest (`LFO Amount` to LFO/Amou). A trailing index stays on one line,
+  because `Mac1` beats Macr/1. Lines are centred horizontally and the block vertically,
+  so one-line and two-line cells both sit in the middle.
 - **Values under the names** are available with `cell_values = True` on
-  `OxiE16RemotePixels`. `compact_value` fits them to 5 characters, keeping two
-  significant digits and dropping the unit first (`2.50k`, `-12dB`). Still off by
-  default: a name and a value together were too much to read at once (2026-11-27) — but
-  that was at 32x16, two lines with nothing between them. At 32x32 the pair is centred
-  with six pixels of gap, which is what the eight-cell layout was for, so this is worth
-  retrying on the device.
+  `OxiE16RemotePixels`. `compact_value` fits them to the same 4 characters, keeping two
+  significant digits and dropping the unit first (`2.5k`, `-12`). Still off by default: a
+  name and a value together were too much to read at once (2026-11-27) — but that was at
+  32x16, two lines with nothing between them. At 32x32 the value sits six pixels below
+  the name, which is what the eight-cell layout was for, so this is worth retrying on the
+  device. A two-line name plus a value is three lines and 30 of the 32 pixels, so expect
+  that combination to be tight.
 - **Transport.** A full frame (`02`) whenever the whole screen changes, keepalives
   included. Otherwise the script redraws the canvas each tick and sends the cells that
   differ from what the E16 confirmed, as CRC-checked rectangles, one outstanding. The

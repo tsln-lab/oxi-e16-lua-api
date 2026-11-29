@@ -110,16 +110,19 @@ class CanvasLayout(unittest.TestCase):
 class CompactValue(unittest.TestCase):
 
     def test_examples(self):
+        # The default width is CELL_CHARS, which is four: five characters span almost the
+        # whole cell and the grid stops reading as cells. The banner carries the full
+        # value for whichever encoder is being turned, so a cell only has to be a glance.
         for text, want in [
             ("0.50", "0.50"),
-            ("2.50 kHz", "2.50k"),     # the SI prefix stays; Hz goes before precision
-            ("-12.0 dB", "-12dB"),     # two significant digits survive, so the unit stays
+            ("2.50 kHz", "2.5k"),      # the SI prefix outlasts a decimal place
+            ("-12.0 dB", "-12"),       # at four, the digits beat the unit
             ("-inf dB", "-inf"),
-            ("100 %", "100 %"),        # fits as it is
+            ("100 %", "100%"),         # the space goes before anything meaningful
             ("12.5 ms", "12ms"),
             ("1250.00 Hz", "1250"),
-            ("+12 st", "+12st"),
-            ("Lowpass", "Lowpa"),
+            ("+12 st", "+12"),
+            ("Lowpass", "Lowp"),
             ("C3", "C3"),
             ("", ""),
         ]:

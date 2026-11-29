@@ -434,8 +434,9 @@ class OxiE16Remote(OxiE16):
                 continue
             value = (rd.compact_value(value_text(entry.parameter))
                      if self.cell_values else None)
-            rd.draw_cell(canvas, cell,
-                         abbreviate(entry.name or entry.label, rd.CELL_CHARS),
+            # Unabbreviated: the cell breaks the name across its lines itself, and that
+            # needs the words.
+            rd.draw_cell(canvas, cell, entry.name or entry.label,
                          value, cell == shown_cell)
         param = self._param_at(shown) if shown is not None else None
         if param is not None:
