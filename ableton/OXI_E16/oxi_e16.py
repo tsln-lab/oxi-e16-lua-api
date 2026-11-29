@@ -40,9 +40,10 @@ BANK_DEFINITIONS = {}
 BANK_SOURCE = "none"
 
 try:
-    from ableton.v2.control_surface import BANK_PARAMETERS_KEY
+    from ableton.v2.control_surface import BANK_FORMAT, BANK_PARAMETERS_KEY
 except ImportError:  # pragma: no cover - no Live at all
     BANK_PARAMETERS_KEY = "Parameters"
+    BANK_FORMAT = "Bank %d"
 
 for _module_name, _label in (
     ("Push2.custom_bank_definitions", "Push 2"),
@@ -108,6 +109,12 @@ SLOTS = STRIPS * ROWS  # encoders on an E16
 # which takes real RGB. `name` is the full source name the label was abbreviated from,
 # for displays with room for more than four characters. Both default to None so older
 # call sites stay valid.
+# Live's banks hold eight parameters, which is also what Push shows at once and what the
+# pixel display can render legibly (see ableton-remote.md). Sixteen encoders therefore
+# carry two banks: the top two rows one, the bottom two rows the next.
+BANK_SIZE = 8
+BANKS_PER_PAGE = SLOTS // BANK_SIZE
+
 Slot = namedtuple("Slot", "parameter label color quantized step rgb name")
 Slot.__new__.__defaults__ = (None, None)
 
@@ -303,44 +310,60 @@ def display_name(parameter, transformer):
         return own
 
 
-def ordered_parameters(device):
-    """`(parameter, shown name)` in Live's curated order, then whatever is left.
+def parameter_banks(device):
+    """Live's banks for a device: `[(bank name, [entry or None] * BANK_SIZE), ...]`.
 
-    Raw `device.parameters` order is close to arbitrary for a large device. Live keeps
-    hand-picked banks per device class for exactly this reason; where one exists it goes
-    first, and the remaining parameters follow so no encoder is wasted.
+    Each entry is `(parameter, shown name)`, or `None` where the bank has no parameter in
+    that position. Raw `device.parameters` order is close to arbitrary on a large device;
+    Live keeps hand-picked banks per device class for exactly this reason.
+
+    Two things are deliberate here, and both differ from flattening the banks into one
+    list:
+
+    - **Positions are kept, padding included.** A bank with fewer than eight entries pads,
+      and dropping those pads would slide every later parameter onto the wrong encoder.
+    - **A parameter may appear in more than one bank.** Push shows filter frequency in both
+      the main bank and the filter bank, so deduplicating across banks would silently
+      empty a slot that Push fills.
+
+    Parameters no bank mentions follow in their own banks, so no encoder is wasted.
     """
     try:
         params = [p for p in device.parameters]
     except (RuntimeError, AttributeError):
         return []
 
-    banks = BANK_DEFINITIONS.get(getattr(device, "class_name", None))
-    if not banks:
-        return [(param, None) for param in params[SKIP_PARAMS:]]
+    definitions = BANK_DEFINITIONS.get(getattr(device, "class_name", None))
+    banks, placed = [], set()
 
-    by_name = {}
-    for param in params:
-        key = bank_name(param)
-        if key is not None:
-            by_name.setdefault(key, param)
+    if definitions:
+        by_name = {}
+        for param in params:
+            key = bank_name(param)
+            if key is not None:
+                by_name.setdefault(key, param)
 
-    ordered, taken = [], set()
-    for bank in banks.values():
-        # A bank pads with empty slots where it has fewer than eight, and a parameter can
-        # appear in more than one bank, so skip both.
-        for slot in bank.get(BANK_PARAMETERS_KEY, ()):
-            name, transformer = resolve_slot(slot, device)
-            param = by_name.get(name) if name else None
-            if param is not None and id(param) not in taken:
-                taken.add(id(param))
-                shown = (display_name(param, transformer)
-                         if transformer is not None else None)
-                ordered.append((param, shown))
-    for param in params[SKIP_PARAMS:]:
-        if id(param) not in taken:
-            ordered.append((param, None))
-    return ordered
+        for name, definition in definitions.items():
+            entries = []
+            for slot in definition.get(BANK_PARAMETERS_KEY, ())[:BANK_SIZE]:
+                resolved, transformer = resolve_slot(slot, device)
+                param = by_name.get(resolved) if resolved else None
+                if param is None:
+                    entries.append(None)
+                    continue
+                placed.add(id(param))
+                entries.append((param, display_name(param, transformer)
+                                if transformer is not None else None))
+            entries.extend([None] * (BANK_SIZE - len(entries)))
+            if any(entry is not None for entry in entries):
+                banks.append((_ascii(str(name), TITLE_CHARS), entries))
+
+    rest = [param for param in params[SKIP_PARAMS:] if id(param) not in placed]
+    for start in range(0, len(rest), BANK_SIZE):
+        entries = [(param, None) for param in rest[start:start + BANK_SIZE]]
+        entries.extend([None] * (BANK_SIZE - len(entries)))
+        banks.append((BANK_FORMAT % (len(banks) + 1), entries))
+    return banks
 
 
 def is_quantized(parameter, device):
@@ -438,6 +461,7 @@ class OxiE16(ControlSurface):
         self._bank = 0            # which window of the device's parameters is showing
         self._banks = 1
         self._bound_device = None
+        self._bank_names = []
         # One entry per encoder: (parameter, label, colour), or None where the page has
         # nothing.
         # Mixer controls are DeviceParameters too, so everything downstream -- reading,
@@ -736,26 +760,37 @@ class OxiE16(ControlSurface):
         # Simpler becoming a Sampler. Live's own components watch this and nothing finer.
         self._listen(device, "parameters", self._schedule_rebind)
         rgb = track_rgb(track)
-        params = ordered_parameters(device)
-        self._banks = max(1, (len(params) + SLOTS - 1) // SLOTS)
+        banks = parameter_banks(device)
+        self._banks = max(1, (len(banks) + BANKS_PER_PAGE - 1) // BANKS_PER_PAGE)
         self._bank = max(0, min(self._banks - 1, self._bank))
-        window = params[self._bank * SLOTS:(self._bank + 1) * SLOTS]
-        for slot, (param, shown) in enumerate(window):
-            # Device pages leave the rings to the firmware: there is no track colour that
-            # belongs to an individual parameter, and not owning them means nothing to
-            # reset on the way out.
-            # Renaming a rack macro should reach the encoder. No Live script listens to a
-            # parameter's name, so whether DeviceParameter supports it is unverified —
-            # `_listen` logs and skips if the method is absent, which costs nothing and
-            # says so under DEBUG. The device-level `parameters` listener above is the
-            # documented signal, and covers a rename that rebuilds the list.
-            self._listen(param, "name", self._on_appearance_changed)
-            quantized = is_quantized(param, device)
-            # `shown` is the bank slot's own label where it overrides the parameter's, so
-            # the four characters and the Remote banner both read as Push does.
-            shown = shown or param.name
-            slots[slot] = Slot(param, abbreviate(shown), NO_COLOR, quantized,
-                               step_for(param, quantized), rgb, _ascii(shown, 64))
+        first = self._bank * BANKS_PER_PAGE
+        window = banks[first:first + BANKS_PER_PAGE]
+        # Worth showing where there is room: the pixel display has a banner, the
+        # firmware's own label layout does not.
+        self._bank_names = [name for name, _ in window]
+        for half, (_name, entries) in enumerate(window):
+            for position, entry in enumerate(entries):
+                if entry is None:
+                    continue    # this bank has nothing here; leave the encoder blank
+                param, shown = entry
+                # Device pages leave the rings to the firmware: there is no track colour
+                # that belongs to an individual parameter, and not owning them means
+                # nothing to reset on the way out.
+                # Renaming a rack macro should reach the encoder. No Live script listens
+                # to a parameter's name, so whether DeviceParameter supports it is
+                # unverified — `_listen` logs and skips if the method is absent, which
+                # costs nothing and says so under DEBUG. The device-level `parameters`
+                # listener above is the documented signal, and covers a rename that
+                # rebuilds the list.
+                self._listen(param, "name", self._on_appearance_changed)
+                quantized = is_quantized(param, device)
+                # `shown` is the bank slot's own label where it overrides the
+                # parameter's, so the four characters and the Remote banner both read as
+                # Push does.
+                shown = shown or param.name
+                slots[half * BANK_SIZE + position] = Slot(
+                    param, abbreviate(shown), NO_COLOR, quantized,
+                    step_for(param, quantized), rgb, _ascii(shown, 64))
         try:
             title = _ascii(device.name, TITLE_CHARS) or NO_DEVICE_TITLE
             if self._banks > 1:

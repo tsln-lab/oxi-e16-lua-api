@@ -19,6 +19,8 @@ from OXI_E16 import remote_protocol as rp  # noqa: E402
 from OXI_E16.remote_surface import OxiE16Remote  # noqa: E402
 import OXI_E16.remote_surface as rs  # noqa: E402
 from OXI_E16 import remote_display as rd  # noqa: E402
+from OXI_E16 import oxi_e16  # noqa: E402
+from OXI_E16.oxi_e16 import abbreviate  # noqa: E402
 
 
 class Listenable(object):
@@ -241,6 +243,32 @@ class Surface(unittest.TestCase):
         self.s.receive_midi((0x90, 16, 127))
         self.s.receive_midi((0x90, 16, 0))   # Note On velocity 0 is a release too
         self.assertEqual(self.s._page, rs.DEVICE_PAGE)
+
+    def test_a_page_is_two_banks_of_eight(self):
+        # Sixteen encoders carry two of Live's eight-parameter banks: the top two rows
+        # one, the bottom two rows the next. Twenty parameters make three banks, so two
+        # pages, with the last bank half empty.
+        self.link()
+        first = [self.s._label_at(i) for i in range(oxi_e16.SLOTS)]
+        self.assertEqual(first[0], abbreviate("Param 1"))
+        self.assertEqual(first[oxi_e16.BANK_SIZE], abbreviate("Param 9"),
+                         "the bottom half starts the next bank")
+        self.assertEqual(first[-1], abbreviate("Param 16"))
+
+        self.s.receive_midi((0x90, 16, 127))
+        self.s.receive_midi((0x90, 15, 127))  # encoder 16: next bank
+        self.s.receive_midi((0x80, 15, 0))
+        self.s.receive_midi((0x80, 16, 0))
+        self.tick()
+        second = [self.s._label_at(i) for i in range(oxi_e16.SLOTS)]
+        self.assertEqual(second[0], abbreviate("Param 17"),
+                         "a page step advances by a whole page, not one bank")
+        self.assertEqual(second[4:], ["-"] * (oxi_e16.SLOTS - 4),
+                         "the short bank pads instead of pulling parameters forward")
+
+    def test_bank_names_are_recorded_for_the_page(self):
+        self.link()
+        self.assertEqual(len(self.s._bank_names), 2)
 
     def test_shift_bank_does_not_toggle(self):
         self.link()

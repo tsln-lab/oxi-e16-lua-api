@@ -361,6 +361,17 @@ when the mapped output value changes** ([Callbacks](/oxi-e16-lua-api/callbacks/)
   `sys.path`, which is undocumented, so the surface logs which one it found once at
   startup — look for `curated banks:` in Log.txt.
 
+  **A page is two of Live's banks.** Live's banks hold eight, which is also what Push
+  shows at once, so sixteen encoders carry two: the top two rows one bank, the bottom two
+  rows the next. The bank buttons step a whole page.
+
+  Positions inside a bank are kept, **padding included** — a bank with fewer than eight
+  entries pads, and closing those gaps would slide every later parameter onto the wrong
+  encoder. A parameter that appears in **more than one bank** is shown in both, as Push
+  does: filter frequency is in the main bank and the filter bank, and deduplicating across
+  them would empty a slot Push fills. Parameters no bank mentions follow in banks of their
+  own, so no encoder is wasted.
+
   **Bank slots are not all parameter names.** Most of Push's are `use(...)` objects
   (`ParameterSlotDescription`), and they do two things a string cannot: point at a
   different parameter depending on the device's own state, so one encoder can cover a

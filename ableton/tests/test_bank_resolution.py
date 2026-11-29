@@ -94,8 +94,8 @@ class Resolution(unittest.TestCase):
         self.assertEqual(oxi_e16.resolve_slot(object(), None), (None, None))
 
 
-class Ordering(unittest.TestCase):
-    """ordered_parameters against a table of our own."""
+class Banks(unittest.TestCase):
+    """parameter_banks against a table of our own."""
 
     def setUp(self):
         self.saved = oxi_e16.BANK_DEFINITIONS
@@ -104,24 +104,60 @@ class Ordering(unittest.TestCase):
     def tearDown(self):
         oxi_e16.BANK_DEFINITIONS = self.saved
 
-    def names(self, device):
-        return [(p.name, shown) for p, shown in oxi_e16.ordered_parameters(device)]
+    def layout(self, device):
+        """Each bank as (name, [parameter name or None, ...])."""
+        return [(name, [None if e is None else e[0].name for e in entries])
+                for name, entries in oxi_e16.parameter_banks(device)]
 
-    def test_no_table_keeps_raw_order_without_the_on_switch(self):
+    def shown(self, device):
+        return [None if e is None else e[1]
+                for _name, entries in oxi_e16.parameter_banks(device)
+                for e in entries]
+
+    def test_no_table_chunks_raw_order_into_padded_banks(self):
+        device = device_with([Param("Device On")] + [Param(c) for c in "ABCDEFGHI"])
+        banks = self.layout(device)
+        self.assertEqual(len(banks), 2)
+        self.assertEqual(banks[0][1], list("ABCDEFGH"))
+        self.assertEqual(banks[1][1], ["I"] + [None] * 7,
+                         "a short bank pads rather than borrowing from the next")
+
+    def test_padding_keeps_later_parameters_in_place(self):
+        # The gap must stay a gap: closing it slides B onto the encoder A vacated.
         device = device_with([Param("Device On"), Param("A"), Param("B")])
-        self.assertEqual(self.names(device), [("A", None), ("B", None)])
+        oxi_e16.BANK_DEFINITIONS = {
+            "Thing": {"Main": bank("A", "Nothing Here", "B")}}
+        self.assertEqual(self.layout(device)[0][1],
+                         ["A", None, "B"] + [None] * 5)
 
-    def test_curated_order_wins_and_leftovers_follow(self):
-        device = device_with([Param("Device On"), Param("Spare"), Param("B"), Param("A")])
-        oxi_e16.BANK_DEFINITIONS = {"Thing": {"Main": bank("A", "", "B")}}
-        self.assertEqual(self.names(device),
-                         [("A", None), ("B", None), ("Spare", None)])
+    def test_a_parameter_may_appear_in_two_banks(self):
+        # Push shows filter frequency in both its main and its filter bank. Removing the
+        # second would leave a hole where Push has a control.
+        device = device_with([Param("Device On"), Param("Freq"), Param("Res")])
+        oxi_e16.BANK_DEFINITIONS = {
+            "Thing": {"Main": bank("Freq"), "Filter": bank("Freq", "Res")}}
+        banks = self.layout(device)
+        self.assertEqual(banks[0][1][0], "Freq")
+        self.assertEqual(banks[1][1][:2], ["Freq", "Res"])
 
-    def test_slot_objects_order_the_page(self):
+    def test_unmentioned_parameters_get_their_own_bank(self):
+        device = device_with([Param("Device On"), Param("A"), Param("Spare")])
+        oxi_e16.BANK_DEFINITIONS = {"Thing": {"Main": bank("A")}}
+        banks = self.layout(device)
+        self.assertEqual(banks[0][0], "Main")
+        self.assertEqual(banks[1][1][0], "Spare")
+
+    def test_a_bank_of_nothing_is_dropped(self):
+        device = device_with([Param("Device On"), Param("A")])
+        oxi_e16.BANK_DEFINITIONS = {
+            "Thing": {"Main": bank("A"), "Absent": bank("Nope", "Neither")}}
+        self.assertEqual([name for name, _ in self.layout(device)], ["Main"])
+
+    def test_slot_objects_fill_a_bank(self):
         device = device_with([Param("Device On"), Param("B"), Param("A")])
         oxi_e16.BANK_DEFINITIONS = {
             "Thing": {"Main": bank(SlotDescription("A"), SlotDescription("B"))}}
-        self.assertEqual([n for n, _ in self.names(device)], ["A", "B"])
+        self.assertEqual(self.layout(device)[0][1][:2], ["A", "B"])
 
     def test_a_conditional_slot_follows_the_device_state(self):
         mode = Param("Mode", value=0.0)
@@ -130,16 +166,24 @@ class Ordering(unittest.TestCase):
         slot = SlotDescription("Coarse", when=("Mode", 1.0, "Fine"))
         oxi_e16.BANK_DEFINITIONS = {"Thing": {"Main": bank(slot)}}
 
-        self.assertEqual([n for n, _ in self.names(device)][0], "Coarse")
+        self.assertEqual(self.layout(device)[0][1][0], "Coarse")
         mode.value = 1.0
-        self.assertEqual([n for n, _ in self.names(device)][0], "Fine",
+        self.assertEqual(self.layout(device)[0][1][0], "Fine",
                          "the same slot should point elsewhere once the mode changes")
 
     def test_a_slot_can_rename_what_the_encoder_shows(self):
         device = device_with([Param("Device On"), Param("Frequency")])
         oxi_e16.BANK_DEFINITIONS = {
             "Thing": {"Main": bank(SlotDescription("Frequency", shown="Freq"))}}
-        self.assertEqual(self.names(device), [("Frequency", "Freq")])
+        self.assertEqual(self.layout(device)[0][1][0], "Frequency")
+        self.assertEqual(self.shown(device)[0], "Freq")
+
+    def test_no_override_leaves_the_shown_name_alone(self):
+        # None, not a copy of the parameter's name: the label is taken from the parameter
+        # at bind time, so a copy would pin a snapshot of it.
+        device = device_with([Param("Device On"), Param("A")])
+        oxi_e16.BANK_DEFINITIONS = {"Thing": {"Main": bank("A")}}
+        self.assertIsNone(self.shown(device)[0])
 
     def test_a_renamed_parameter_keeps_its_bank_position(self):
         # Mapping a rack macro renames it; the bank still refers to the original name.
@@ -147,7 +191,7 @@ class Ordering(unittest.TestCase):
         macro.original_name = "Macro 1"
         device = device_with([Param("Device On"), Param("Macro 2"), macro])
         oxi_e16.BANK_DEFINITIONS = {"Thing": {"Macros": bank("Macro 1", "Macro 2")}}
-        self.assertEqual([n for n, _ in self.names(device)], ["Cutoff", "Macro 2"])
+        self.assertEqual(self.layout(device)[0][1][:2], ["Cutoff", "Macro 2"])
 
 
 class Labels(unittest.TestCase):
