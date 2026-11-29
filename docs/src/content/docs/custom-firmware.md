@@ -91,7 +91,7 @@ Stacking the limits:
 | **The host** | **~10 fps, and firmware cannot change it** |
 
 A Live Remote Script is called roughly every 100 ms, so about ten updates a second is all
-the host will ever give. Every hardware layer can do 60. **The host is the only real
+*that* path will give. Every hardware layer can do 60. **The host is the only real
 ceiling**, which points at one conclusion:
 
 **Send a display list, not pixels.** Have the host send intent at 10 Hz — meter values,
@@ -100,6 +100,38 @@ loop: easing, VU ballistics, scrolling. Roughly 20 bytes a frame instead of 1180
 host's tick rate stops mattering. The SDK makes this the natural shape rather than a trick:
 `examples/display` is already a framebuffer with pixels, rectangles and text over
 `display_write`, and a 0.5 ms screen write leaves plenty of room for a main loop to animate.
+
+:::note[The 100 ms is the Remote Script's, not Live's — Max for Live is the other route]
+Max's scheduler is millisecond-scale, so a Max for Live device can send at 30–60 Hz, and
+`live.path` / `live.object` / `live.observer` give it full Live Object Model access — it
+could read parameters and selection itself rather than being fed by a Remote Script.
+Jitter is a real graphics engine, so drawing into a matrix and packing it to SSD1306 pages
+fits naturally.
+
+So there are **two independent routes** to smooth motion, and they are alternatives rather
+than partners:
+
+| | Max for Live | Custom firmware + display list |
+|---|---|---|
+| Host rate | 30–60 Hz | stays ~10 Hz |
+| Firmware | stock | your own, with the risks above |
+| Animation runs | on the host | on the device |
+| Costs | a Max licence, and a **device in a Set** rather than a global control surface — it loads per Set, must be present, and the controller goes dark without it | firmware risk, and no way back except bootloader mode |
+
+Three things to check before counting on the Max route, none of them tested:
+
+- **Port exclusivity.** Windows MIDI ports are generally exclusive to one application, so
+  a Max device may be unable to open a port a Remote Script already holds. The E16's
+  several USB ports ([midi](/oxi-e16-lua-api/api/midi/#the-output-argument)) are the likely
+  way out: the script on one, Max on another.
+- **Split brain.** If a Remote Script keeps the state and Max streams the screen, the two
+  have to agree on what is displayed. The clean version is Max doing all of it.
+- **Large SysEx out of Max** at frame rates, which is a different thing from sending a
+  handful of bytes.
+
+Even at 60 Hz, this is ~1180-byte frames through host MIDI for a mono 128x64 screen. It
+raises the ceiling; it does not make streaming pixels the better design.
+:::
 
 Streaming pixels then becomes the escape hatch for what only the host can know — a
 waveform, an envelope curve, a layout computed in Live. Worth doing properly when it comes
