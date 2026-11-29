@@ -89,11 +89,15 @@ class CanvasLayout(unittest.TestCase):
     def test_name_only_is_centred(self):
         canvas = rd.Canvas()
         rd.draw_cell(canvas, 0, "Pan")           # 3 glyphs: 17 pixels wide, 7 tall
-        lit = [(x, y) for y in range(16) for x in range(32) if canvas.get(x, y)]
+        lit = [(x, y) for y in range(rd.CELL_HEIGHT) for x in range(rd.CELL_WIDTH)
+               if canvas.get(x, y)]
         xs, ys = [x for x, _ in lit], [y for _, y in lit]
-        self.assertEqual((min(xs) + max(xs)) // 2, 15)
-        self.assertIn(min(ys), (4, 5))
-        self.assertLessEqual(max(ys), 11)
+        self.assertEqual((min(xs) + max(xs)) // 2, rd.CELL_WIDTH // 2 - 1)
+        # Expressed against the cell, so a change of layout moves this rather than
+        # breaking it. The glyph is 7 tall in an 8-pixel line.
+        top = (rd.CELL_HEIGHT - rd.LINE) // 2
+        self.assertIn(min(ys), (top, top + 1))
+        self.assertLessEqual(max(ys), top + rd.LINE - 1)
 
     def test_highlight_inverts(self):
         plain, lit = rd.Canvas(), rd.Canvas()

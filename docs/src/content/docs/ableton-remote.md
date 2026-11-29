@@ -183,15 +183,29 @@ logs the link, every SysEx and press, and the first draws, for bring-up.
 "pixels"`. It draws the screen itself instead of using the firmware's labels layout. It
 runs on hardware but needs more work, so `OXI_E16_Remote` remains the stable entry.
 
-- **Layout** (`remote_display.py`): a 4 x 4 grid of 32 x 16 cells in Adafruit's classic
-  5x7 font (`font6x8.py`, BSD). Each cell holds the parameter's name, up to 5 characters
-  and centred. A turned encoder's cell is inverted, and a banner across the farthest row
-  shows its full name and value. Holding Shift, or a new device, bank or mixer page,
-  shows a banner with the title, and on the device page the track's name.
+- **Layout** (`remote_display.py`): a **4 x 2 grid of 32 x 32 cells** in Adafruit's
+  classic 5x7 font (`font6x8.py`, BSD) — four across, so a cell sits under its encoder
+  column. Each cell holds the parameter's name, up to 5 characters. A turned encoder's
+  cell is inverted, and a banner across the farthest row shows its full name and value.
+  Holding Shift, or a new device, bank or mixer page, shows a banner with the title, and
+  on the device page the bank and the track.
+- **Eight cells for sixteen encoders.** The screen shows one half — the top two encoder
+  rows or the bottom two — and follows whichever half you touch. Every cell then stands
+  for a different encoder, so a half swap sends one full frame rather than eight
+  rectangles. A page is two of Live's eight-parameter banks
+  ([Lua version](/oxi-e16-lua-api/ableton-live/)), so a half is exactly one bank, and the
+  banner names it.
+
+  Eight cells is **twice** the area of sixteen, not four times — 32x32 against 32x16 — so
+  it buys lines rather than bigger glyphs: four 8-pixel lines instead of two. A doubled
+  font needs a cell 64 wide, which is four cells, not eight.
 - **Values under the names** are available with `cell_values = True` on
   `OxiE16RemotePixels`. `compact_value` fits them to 5 characters, keeping two
-  significant digits and dropping the unit first (`2.50k`, `-12dB`). Off by default: a
-  name and a value in every cell was too much to read at once (2026-11-27).
+  significant digits and dropping the unit first (`2.50k`, `-12dB`). Still off by
+  default: a name and a value together were too much to read at once (2026-11-27) — but
+  that was at 32x16, two lines with nothing between them. At 32x32 the pair is centred
+  with six pixels of gap, which is what the eight-cell layout was for, so this is worth
+  retrying on the device.
 - **Transport.** A full frame (`02`) whenever the whole screen changes, keepalives
   included. Otherwise the script redraws the canvas each tick and sends the cells that
   differ from what the E16 confirmed, as CRC-checked rectangles, one outstanding. The

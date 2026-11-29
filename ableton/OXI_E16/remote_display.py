@@ -27,13 +27,26 @@ from .remote_protocol import SCREEN_HEIGHT, SCREEN_WIDTH
 
 ROW_BYTES = SCREEN_WIDTH // 8
 
+# Eight cells, not sixteen: four across to sit under the encoder columns, two down. Half
+# the encoders are on screen at a time and the display follows the half being used.
+#
+# Eight cells is twice the area of sixteen, not four times -- 32x32 against 32x16 -- so it
+# buys lines, not bigger glyphs: four of them instead of two, which is what makes a name
+# and a value legible together. A doubled font needs a cell 64 wide, and that is four
+# cells, not eight.
 COLUMNS = 4
-ROWS = 4
+ROWS = 2
 CELL_WIDTH = SCREEN_WIDTH // COLUMNS    # 32
-CELL_HEIGHT = SCREEN_HEIGHT // ROWS     # 16
+CELL_HEIGHT = SCREEN_HEIGHT // ROWS     # 32
 LINE = font.HEIGHT                      # 8
 CELL_CHARS = (CELL_WIDTH - 1) // font.ADVANCE   # 5, after a pixel of left margin
 BANNER_CHARS = SCREEN_WIDTH // font.ADVANCE     # 21
+BANNER_HEIGHT = 2 * LINE                # two lines, not a whole 32-pixel cell row
+
+# A name and a value, centred vertically as a pair with a gap between them.
+_GAP = 6
+_NAME_Y = (CELL_HEIGHT - (2 * LINE + _GAP)) // 2
+_VALUE_Y = _NAME_Y + LINE + _GAP
 
 
 def region(cell):
@@ -116,14 +129,18 @@ def draw_cell(canvas, cell, name, value=None, highlighted=False):
         canvas.text(x + (width - used) // 2, y + (height - LINE) // 2, name, CELL_CHARS,
                     ink)
         return
-    canvas.text(x + 1, y, name, CELL_CHARS, ink)
-    canvas.text(x + 1, y + LINE, value, CELL_CHARS, ink)
+    canvas.text(x + 1, y + _NAME_Y, name, CELL_CHARS, ink)
+    canvas.text(x + 1, y + _VALUE_Y, value, CELL_CHARS, ink)
 
 
 def draw_banner(canvas, row, first, second=""):
-    """Two inverted lines across one row of cells."""
-    y = row * CELL_HEIGHT
-    canvas.fill(0, y, SCREEN_WIDTH, CELL_HEIGHT, True)
+    """Two inverted lines across the top or the bottom of the screen.
+
+    Sixteen pixels, not a whole cell row: at 32 pixels a row of solid inverted block is
+    heavy enough to read as a fault rather than a banner.
+    """
+    y = 0 if row == 0 else SCREEN_HEIGHT - BANNER_HEIGHT
+    canvas.fill(0, y, SCREEN_WIDTH, BANNER_HEIGHT, True)
     canvas.text(1, y, first, BANNER_CHARS, False)
     canvas.text(1, y + LINE, second, BANNER_CHARS, False)
 

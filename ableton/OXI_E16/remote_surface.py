@@ -39,6 +39,7 @@ except ImportError:  # pragma: no cover - off-line syntax checks
 from . import remote_display as rd
 from . import remote_protocol as rp
 from .oxi_e16 import (
+    BANK_SIZE,
     DEVICE_PAGE,
     FIRST_MIXER_PAGE,
     SLOTS,
@@ -137,6 +138,9 @@ class OxiE16Remote(OxiE16):
         self._next_region = 0     # where the next search for a changed cell starts
         self._last_title = None
         self._title_until = 0     # show the device banner until this tick
+        # Eight cells, sixteen encoders: the screen shows one half and follows the half
+        # being used. 0 is the top two encoder rows, 1 the bottom two.
+        self._half = 0
         OxiE16.__init__(self, c_instance, *a, **k)
         # The base class subscribes to `received_midi` for its SysEx. This class handles
         # receive_midi itself (see there), so drop that subscription to rule out double
@@ -390,8 +394,31 @@ class OxiE16Remote(OxiE16):
         if self.display != "pixels":
             self._labels_dirty = True
 
+    def _cell_slot(self, cell):
+        """The encoder a cell stands for, in the half currently on screen."""
+        return self._half * BANK_SIZE + cell
+
+    def _slot_cell(self, slot):
+        """The cell showing an encoder, or None while its half is off screen."""
+        if slot is None:
+            return None
+        half, cell = divmod(slot, BANK_SIZE)
+        return cell if half == self._half else None
+
+    def _focus(self, slot):
+        """Bring the touched encoder's half on screen."""
+        if slot is None:
+            return
+        half = slot // BANK_SIZE
+        if half != self._half:
+            self._half = half
+            # Every cell now stands for a different encoder, so nothing on screen is
+            # reusable: a full frame beats eight rectangles.
+            self._frame_pending = True
+
     def _show(self, slot):
         """Put a parameter's name and value on show, and highlight its cell."""
+        self._focus(slot)
         self._shown = None if slot is None else (slot, self._ticks + VALUE_SHOW_TICKS)
         self._mark_text(slot)
 
@@ -400,28 +427,42 @@ class OxiE16Remote(OxiE16):
         canvas = self._canvas
         canvas.clear()
         shown = self._shown[0] if self._shown is not None else None
+        shown_cell = self._slot_cell(shown)
         for cell in rd.regions():
-            entry = self._slot_at(cell)
+            entry = self._slot_at(self._cell_slot(cell))
             if entry is None:
                 continue
             value = (rd.compact_value(value_text(entry.parameter))
                      if self.cell_values else None)
             rd.draw_cell(canvas, cell,
                          abbreviate(entry.name or entry.label, rd.CELL_CHARS),
-                         value, cell == shown)
+                         value, cell == shown_cell)
         param = self._param_at(shown) if shown is not None else None
         if param is not None:
             entry = self._slot_at(shown)
             name = entry.name or entry.label
-            rd.draw_banner(canvas, rd.banner_row(shown), name, value_text(param))
+            rd.draw_banner(canvas, rd.banner_row(shown_cell), name, value_text(param))
         elif self._shift or self._ticks < self._title_until:
             # The device page names its track: Shift + 1/4 changes it, and a device
             # name alone does not say which track it is on.
             second = self._track_name() if self._page == DEVICE_PAGE else ""
+            bank = self._half_name()
+            if bank:
+                # With half the encoders on screen, which bank it is matters as much as
+                # which track: the labels change under the same sixteen knobs.
+                second = ("%s - %s" % (bank, second)) if second else bank
             rd.draw_banner(canvas, 0, self._title, second)
 
+    def _half_name(self):
+        """The name of the bank on screen, when the page has one."""
+        names = getattr(self, "_bank_names", None)
+        if self._page != DEVICE_PAGE or not names or self._half >= len(names):
+            return ""
+        return names[self._half]
+
     def _flush_pixels(self):
-        heading = (self._title, self._track_name() if self._page == DEVICE_PAGE else "")
+        heading = (self._title, self._track_name() if self._page == DEVICE_PAGE else "",
+                   self._half)
         if heading != self._last_title:
             # A new track, device, bank or mixer page: say which, for a moment.
             self._last_title = heading
@@ -435,7 +476,8 @@ class OxiE16Remote(OxiE16):
             # A late ACK for a rectangle sent before this frame matches nothing now.
             self._outstanding = None
             self._region_sent = dict(
-                (cell, self._canvas.region_bytes(*rd.region(cell))) for cell in rd.regions())
+                (cell, self._canvas.region_bytes(*rd.region(cell)))
+                for cell in rd.regions())
             return
         if self._outstanding is not None and \
                 self._ticks - self._outstanding[2] >= RECT_TIMEOUT_TICKS:
@@ -653,7 +695,11 @@ class OxiE16RemotePixels(OxiE16Remote):
     """
 
     display = "pixels"
-    # Each cell shows its parameter's name. With this on, its value goes underneath;
-    # that proved too much to read at once (hardware, 2026-11-27). The value of the
-    # encoder being turned is in the banner either way.
+    # Each cell shows its parameter's name; with this on, the value goes underneath.
+    #
+    # Off because a name and a value together were too much to read at once (hardware,
+    # 2026-11-27) — but that was at 32x16, two 8-pixel lines with nothing between them.
+    # The eight-cell layout exists to fix exactly that: at 32x32 the pair is centred with
+    # six pixels of gap. Worth retrying on the device, and flipping if it now reads.
+    # The value of the encoder being turned is in the banner either way.
     cell_values = False

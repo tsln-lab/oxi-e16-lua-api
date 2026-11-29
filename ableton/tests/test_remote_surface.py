@@ -20,7 +20,7 @@ from OXI_E16.remote_surface import OxiE16Remote  # noqa: E402
 import OXI_E16.remote_surface as rs  # noqa: E402
 from OXI_E16 import remote_display as rd  # noqa: E402
 from OXI_E16 import oxi_e16  # noqa: E402
-from OXI_E16.oxi_e16 import abbreviate  # noqa: E402
+from OXI_E16.oxi_e16 import BANK_SIZE, abbreviate  # noqa: E402
 
 
 class Listenable(object):
@@ -520,6 +520,11 @@ class PixelSurface(Surface):
     def cell(self, canvas, cell):
         return canvas.region_bytes(*rd.region(cell))
 
+    def banner(self, canvas, row):
+        """The banner strip itself, which is shorter than the cell row it sits over."""
+        y = 0 if row == 0 else rd.SCREEN_HEIGHT - rd.BANNER_HEIGHT
+        return canvas.region_bytes(0, y, rd.SCREEN_WIDTH, rd.BANNER_HEIGHT)
+
     def test_link_sends_one_full_frame_and_no_labels(self):
         self.link()
         self.assertEqual(len(self.sent_with(rp.CMD_FRAMEBUFFER)), 1)
@@ -529,11 +534,12 @@ class PixelSurface(Surface):
 
     def test_frame_shows_cells_and_device_banner(self):
         self.link()
-        want = self.expected(lambda c: (rd.draw_cell(c, 4, "Para5"),
-                                        rd.draw_banner(c, 0, "Filter 1/2", "Track 1")))
+        want = self.expected(lambda c: (
+            rd.draw_cell(c, 4, "Para5"),
+            rd.draw_banner(c, 0, "Filter 1/2", "Bank 1 - Track 1")))
         got = self.screen()
         self.assertEqual(self.cell(got, 4), self.cell(want, 4))
-        self.assertEqual(self.cell(got, 0), self.cell(want, 0))
+        self.assertEqual(self.banner(got, 0), self.banner(want, 0))
 
     def test_device_banner_goes_away(self):
         self.link()
@@ -570,7 +576,34 @@ class PixelSurface(Surface):
         self.s.receive_midi((0xB0, 14, 0x7F))   # encoder 14, bottom row
         self.settle(2)
         want = self.expected(lambda c: rd.draw_banner(c, 0, "Param 14", "0.50"))
-        self.assertEqual(self.cell(self.screen(), 1), self.cell(want, 1))
+        self.assertEqual(self.banner(self.screen(), 0), self.banner(want, 0))
+
+    def test_the_screen_follows_the_half_being_used(self):
+        # Eight cells, sixteen encoders. Touching the bottom half swaps what is on
+        # screen; a cell stands for a different encoder afterwards.
+        self.link()
+        self.assertEqual(self.s._half, 0)
+        first = self.cell(self.screen(), 0)
+
+        self.s.receive_midi((0xB0, 9, 0x7F))    # encoder 9: the bottom half
+        self.settle(3)
+        self.assertEqual(self.s._half, 1)
+        self.assertEqual(self.s._cell_slot(0), BANK_SIZE,
+                         "cell 0 should now stand for the first encoder of that half")
+        self.assertNotEqual(self.cell(self.screen(), 0), first)
+
+        self.s.receive_midi((0xB0, 1, 0x7F))    # encoder 1: back to the top half
+        self.settle(3)
+        self.assertEqual(self.s._half, 0)
+        self.assertEqual(self.s._cell_slot(0), 0)
+
+    def test_a_half_swap_redraws_everything(self):
+        # Every cell means something else, so a full frame beats eight rectangles.
+        self.link()
+        self.c.sent[:] = []
+        self.s.receive_midi((0xB0, 9, 0x7F))
+        self.tick()   # not settle(): acknowledging clears the record of what was sent
+        self.assertEqual(len(self.sent_with(rp.CMD_FRAMEBUFFER)), 1)
 
     def test_highlight_clears(self):
         self.link()
@@ -587,8 +620,9 @@ class PixelSurface(Surface):
         self.settle(rs.VALUE_SHOW_TICKS + 2)
         self.s.receive_midi((0x90, 16, 127))
         self.settle(2)
-        want = self.expected(lambda c: rd.draw_banner(c, 0, "Filter 1/2", "Track 1"))
-        self.assertEqual(self.cell(self.screen(), 2), self.cell(want, 2))
+        want = self.expected(
+            lambda c: rd.draw_banner(c, 0, "Filter 1/2", "Bank 1 - Track 1"))
+        self.assertEqual(self.banner(self.screen(), 0), self.banner(want, 0))
 
     def test_cells_are_not_starved_by_a_changing_cell(self):
         # A continuous turn on encoder 1, while encoder 2's value also changes once.
@@ -631,8 +665,9 @@ class PixelSurface(Surface):
         self.settle(rs.VALUE_SHOW_TICKS + 2)
         self.song.view.selected_track = self.song.tracks[1]   # same device, new track
         self.settle(2)
-        want = self.expected(lambda c: rd.draw_banner(c, 0, "Filter 1/2", "Track 2"))
-        self.assertEqual(self.cell(self.screen(), 1), self.cell(want, 1))
+        want = self.expected(
+            lambda c: rd.draw_banner(c, 0, "Filter 1/2", "Bank 1 - Track 2"))
+        self.assertEqual(self.banner(self.screen(), 0), self.banner(want, 0))
 
     def test_unchanged_screen_sends_nothing(self):
         self.link()
