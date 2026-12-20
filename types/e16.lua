@@ -30,9 +30,9 @@
 
 ---Persistent variable types, fixed at registration time.
 ---@alias VarType
----| '"int"'   # integer
----| '"bool"'  # boolean
----| '"float"' # floating point
+---| "int"   # integer
+---| "bool"  # boolean
+---| "float" # floating point
 
 ---Encoder acceleration mode. 0 = Div8 (slowest), 3 = Acc0 (default), 6 = Acc3 (fastest).
 ---@alias AccelMode
@@ -102,23 +102,23 @@
 ---`v`, `l`, `h`, `manual` and `accel` are stored per turn destination; `n` writes
 ---the encoder's single shared label, so both destinations always show the same one.
 ---@class ControlProps
----@field v integer?        Destination's stored internal value (0-16383)
----@field l integer?        Lower bound of the output range
----@field h integer?        Upper bound of the output range
+---@field v number?         Destination's stored internal value (0-16383)
+---@field l number?         Lower bound of the output range
+---@field h number?         Upper bound of the output range
 ---@field n string?         Shared encoder label (writes to control.abbr, max 4 chars)
 ---@field manual boolean?   If true, the script owns the value; firmware won't auto-increment
 ---@field accel AccelMode?  Acceleration mode
----@field i integer?        Script ID — documented in API 1.0.0 as honoured only by `setControls`, and absent from the 1.2.0 and 1.3.0 property tables.
+---@field i number?         Script ID — documented in API 1.0.0 as honoured only by `setControls`, and absent from the 1.2.0 and 1.3.0 property tables.
 
 ---One entry in a batched `leds.update` / `leds.updateByIndex` call:
 ---{script_id_or_index, value, color?}.
----@alias LedBatchEntry [integer, integer, number?]
+---@alias LedBatchEntry [number, number, number?]
 
 ---Filter passed to `midi.listen`.
 ---@class MidiListenFilter
 ---@field notes boolean?                 Deliver Note On / Note Off to midi.onNote (default false)
 ---@field cc boolean?                    Deliver Control Changes to midi.onCC (default false)
----@field channel integer|integer[]?     Channel(s) 1-16 — ONE-based, unlike output. Default all
+---@field channel number|number[]?       Channel(s) 1-16 — ONE-based, unlike output. Default all
 ---@field port MidiInPort|MidiInPort[]?  Input port(s). Default all
 
 --------------------------------------------------------------------------------
@@ -139,28 +139,28 @@ controller = {}
 ---Set one property on every Script turn destination carrying this script ID,
 ---across all pages and both destinations. A direct setter, not a simulated turn:
 ---it does not trigger another `onEncoderTurn`.
----@param id integer Script ID from the destination's assignment
+---@param id number Script ID from the destination's assignment
 ---@param key string Property name — see ControlProps
 ---@param value number|string|boolean
----@overload fun(id: integer, props: ControlProps)
+---@overload fun(id: number, props: ControlProps)
 function controller.set(id, key, value) end
 
 ---Read one property of the Script turn destination with this ID. (API 1.3.0)
 ---Accepts the same keys as `controller.set`. If the ID is assigned more than once,
 ---the first match is returned.
----@param id integer Script ID
----@param key '"v"'|'"l"'|'"h"'|'"n"'|'"manual"'|'"accel"'
+---@param id number Script ID
+---@param key "v"|"l"|"h"|"n"|"manual"|"accel"
 ---@return number|string|boolean|nil value `nil` for an unknown ID or key
 function controller.get(id, key) end
 
 ---Set one property on TURN DESTINATION 1 of a control, addressed by page and
 ---encoder position. Destination 2 is not reachable this way — use `controller.set`
 ---when the exact destination matters, especially with destination swapping.
----@param page integer  Page index (1-12)
----@param index integer Encoder position on that page (1-16)
+---@param page number  Page index (1-12)
+---@param index number Encoder position on that page (1-16)
 ---@param key string    Property name — see ControlProps
 ---@param value number|string|boolean
----@overload fun(page: integer, index: integer, props: ControlProps)
+---@overload fun(page: number, index: number, props: ControlProps)
 function controller.setByIndex(page, index, key, value) end
 
 ---Bulk-configure all 16 encoders on the current page.
@@ -177,7 +177,7 @@ function controller.getPage() end
 
 ---Arm `controller.onEncoderHold`. (API 1.3.0) Applies to all Script push encoders.
 ---Clamped to 30-3000 ms; 0 disarms. Loading a script resets it to off.
----@param milliseconds integer
+---@param milliseconds number
 function controller.setHoldTime(milliseconds) end
 
 --------------------------------------------------------------------------------
@@ -209,30 +209,30 @@ midi = {}
 
 ---Send a MIDI Control Change message.
 ---@param output MidiOutput
----@param channel integer MIDI channel (0-15)
----@param cc integer      Controller number (0-127)
----@param value integer   Value (0-127)
+---@param channel number MIDI channel (0-15)
+---@param cc number      Controller number (0-127)
+---@param value number   Value (0-127)
 function midi.sendCC(output, channel, cc, value) end
 
 ---Send a MIDI Program Change message.
 ---@param output MidiOutput
----@param channel integer MIDI channel (0-15)
----@param program integer Program number (0-127)
+---@param channel number MIDI channel (0-15)
+---@param program number Program number (0-127)
 function midi.sendPC(output, channel, program) end
 
 ---Send a generic MIDI message.
 ---Firmware 1.2.0 frames every USB packet as Note On (CIN 9) regardless of status
 ---(third-party disassembly) — prefer sendCC/sendPC for those messages over USB.
 ---@param output MidiOutput
----@param channel integer MIDI channel (0-15)
----@param status integer  Complete status byte INCLUDING its channel nibble — 0x90 is Note On on channel 1
----@param data1 integer   First data byte
----@param data2 integer   Second data byte
+---@param channel number MIDI channel (0-15)
+---@param status number  Complete status byte INCLUDING its channel nibble — 0x90 is Note On on channel 1
+---@param data1 number   First data byte
+---@param data2 number   Second data byte
 function midi.sendMidi(output, channel, status, data1, data2) end
 
 ---Send a raw SysEx message. Maximum 128 bytes per call.
 ---@param output MidiOutput
----@param bytes integer[] Full message including the 0xF0 start and 0xF7 end bytes
+---@param bytes number[] Full message including the 0xF0 start and 0xF7 end bytes
 function midi.sendSysex(output, bytes) end
 
 ---Choose which incoming messages reach midi.onNote / midi.onCC. (API 1.3.0)
@@ -295,8 +295,8 @@ leds = {}
 ---while the ID is off-page and appears when you navigate to it. No page-change
 ---repaint is needed. Released with `leds.resetById`, NOT `leds.reset`.
 ---Position overrides from `leds.updateByIndex` take priority over this.
----@param id integer     Script ID (0-255; invalid IDs are ignored)
----@param value integer  Ring fill amount (0-16383, where 16383 is a full ring)
+---@param id number     Script ID (0-255; invalid IDs are ignored)
+---@param value number  Ring fill amount (0-16383, where 16383 is a full ring)
 ---@param color number?  Color 0-100, defaults to 0. Clamped. Documented as a rotation;
 ---reported (third party, hardware) to index the App's 10x10 colour picker instead.
 ---@overload fun(batch: LedBatchEntry[])
@@ -304,20 +304,20 @@ function leds.update(id, value, color) end
 
 ---Override a physical ring by encoder position. Stays on that physical ring across
 ---pages and takes priority over ID overrides until `leds.reset(index)`.
----@param index integer  Encoder position (1-16)
----@param value integer  Ring fill amount (0-16383)
+---@param index number  Encoder position (1-16)
+---@param value number  Ring fill amount (0-16383)
 ---@param color number?  Color rotation (0-100), defaults to 0
 ---@overload fun(batch: LedBatchEntry[])
 function leds.updateByIndex(index, value, color) end
 
 ---Remove the POSITION override on this ring. The ring then shows its active ID
 ---override if there is one, otherwise normal firmware rendering. Does not clear ID state.
----@param index integer Encoder position (1-16)
+---@param index number Encoder position (1-16)
 function leds.reset(index) end
 
 ---Remove the stored override for a script ID. (API 1.3.0) Matching rings return to
 ---normal firmware rendering unless a position override covers them.
----@param id integer Script ID (0-255)
+---@param id number Script ID (0-255)
 function leds.resetById(id) end
 
 --------------------------------------------------------------------------------
@@ -329,12 +329,12 @@ slots = {}
 ---Override the label shown under an encoder. Max 4 characters displayed;
 ---longer strings are truncated. Takes precedence over the configured label and
 ---over the firmware's numeric readout, until `slots.reset`. Not page-specific.
----@param index integer Encoder position (1-16)
+---@param index number Encoder position (1-16)
 ---@param text string
 function slots.update(index, text) end
 
 ---Remove the override and revert to the control's default label (control.abbr).
----@param index integer Encoder position (1-16)
+---@param index number Encoder position (1-16)
 function slots.reset(index) end
 
 --------------------------------------------------------------------------------
@@ -391,7 +391,7 @@ store = {}
 
 ---Select the per-scene store (default) or the one shared by all scenes.
 ---Only valid at the script's top level, while it loads — not inside a function.
----@param which '"scene"'|'"shared"'
+---@param which "scene"|"shared"
 function store.use(which) end
 
 ---Bytes `store.data` currently takes when saved.
@@ -413,5 +413,5 @@ system = {}
 ---Set the interval for `system.update()`. Valid intervals are 5-1000 ms
 ---(nominally up to 200 Hz); anything outside that range, including 0, disables
 ---periodic updates.
----@param milliseconds integer
+---@param milliseconds number
 function system.setUpdateRate(milliseconds) end
